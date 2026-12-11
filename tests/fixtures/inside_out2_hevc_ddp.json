@@ -1,0 +1,604 @@
+{
+    "streams": [
+        {
+            "index": 0,
+            "codec_name": "hevc",
+            "codec_long_name": "H.265 / HEVC (High Efficiency Video Coding)",
+            "profile": "Main 10",
+            "level": 120,
+            "codec_type": "video",
+            "codec_tag_string": "[0][0][0][0]",
+            "codec_tag": "0x0000",
+            "width": 1920,
+            "height": 802,
+            "coded_width": 1920,
+            "coded_height": 808,
+            "has_b_frames": 2,
+            "sample_aspect_ratio": "959:960",
+            "display_aspect_ratio": "959:401",
+            "pix_fmt": "yuv420p10le",
+            "color_range": "tv",
+            "color_space": "bt709",
+            "color_transfer": "bt709",
+            "color_primaries": "bt709",
+            "chroma_location": "topleft",
+            "field_order": "progressive",
+            "view_ids_available": "",
+            "view_pos_available": "",
+            "r_frame_rate": "24/1",
+            "avg_frame_rate": "24/1",
+            "time_base": "1/1000",
+            "start_pts": 0,
+            "start_time": "0.000000",
+            "extradata_size": 2584,
+            "disposition": {
+                "default": 1,
+                "dub": 0,
+                "original": 1,
+                "comment": 0,
+                "lyrics": 0,
+                "karaoke": 0,
+                "forced": 0,
+                "hearing_impaired": 0,
+                "visual_impaired": 0,
+                "clean_effects": 0,
+                "attached_pic": 0,
+                "timed_thumbnails": 0,
+                "non_diegetic": 0,
+                "captions": 0,
+                "descriptions": 0,
+                "metadata": 0,
+                "dependent": 0,
+                "still_image": 0,
+                "multilayer": 0
+            },
+            "tags": {
+                "language": "eng",
+                "title": "GRP3 - Inside.Out.2.2024.1080p.WEBRip.DDP5.1.x265.10bit-GRP3",
+                "BPS": "9733411",
+                "NUMBER_OF_FRAMES": "138732",
+                "NUMBER_OF_BYTES": "7032998305",
+                "_STATISTICS_WRITING_APP": "mkvmerge v86.0 ('Winter') 64-bit",
+                "_STATISTICS_TAGS": "BPS DURATION NUMBER_OF_FRAMES NUMBER_OF_BYTES",
+                "ENCODER": "Lavc60.14.101 libx265",
+                "DURATION": "01:36:20.500000000"
+            }
+        },
+        {
+            "index": 1,
+            "codec_name": "eac3",
+            "codec_long_name": "ATSC A/52B (AC-3, E-AC-3)",
+            "codec_type": "audio",
+            "codec_tag_string": "[0][0][0][0]",
+            "codec_tag": "0x0000",
+            "mime_codec_string": "ec-3",
+            "sample_fmt": "fltp",
+            "sample_rate": "48000",
+            "channels": 6,
+            "channel_layout": "5.1(side)",
+            "bits_per_sample": 0,
+            "initial_padding": 256,
+            "seek_preroll": 0,
+            "dmix_mode": "0",
+            "ltrt_cmixlev": "0.000000",
+            "ltrt_surmixlev": "0.000000",
+            "loro_cmixlev": "0.000000",
+            "loro_surmixlev": "0.000000",
+            "r_frame_rate": "0/0",
+            "avg_frame_rate": "0/0",
+            "time_base": "1/1000",
+            "start_pts": 0,
+            "start_time": "0.000000",
+            "bit_rate": "384000",
+            "disposition": {
+                "default": 1,
+                "dub": 0,
+                "original": 1,
+                "comment": 0,
+                "lyrics": 0,
+                "karaoke": 0,
+                "forced": 0,
+                "hearing_impaired": 0,
+                "visual_impaired": 0,
+                "clean_effects": 0,
+                "attached_pic": 0,
+                "timed_thumbnails": 0,
+                "non_diegetic": 0,
+                "captions": 0,
+                "descriptions": 0,
+                "metadata": 0,
+                "dependent": 0,
+                "still_image": 0,
+                "multilayer": 0
+            },
+            "tags": {
+                "language": "eng",
+                "title": "GRP3 - Inside.Out.2.2024.1080p.WEBRip.DDP5.1.x265.10bit-GRP3",
+                "BPS": "768000",
+                "NUMBER_OF_FRAMES": "180640",
+                "NUMBER_OF_BYTES": "554926080",
+                "_STATISTICS_WRITING_APP": "mkvmerge v86.0 ('Winter') 64-bit",
+                "_STATISTICS_TAGS": "BPS DURATION NUMBER_OF_FRAMES NUMBER_OF_BYTES",
+                "ENCODER": "Lavc60.14.101 eac3",
+                "DURATION": "01:36:20.480000000"
+            }
+        },
+        {
+            "index": 2,
+            "codec_name": "subrip",
+            "codec_long_name": "SubRip subtitle",
+            "codec_type": "subtitle",
+            "codec_tag_string": "[0][0][0][0]",
+            "codec_tag": "0x0000",
+            "r_frame_rate": "0/0",
+            "avg_frame_rate": "0/0",
+            "time_base": "1/1000",
+            "start_pts": 0,
+            "start_time": "0.000000",
+            "duration_ts": 5780500,
+            "duration": "5780.500000",
+            "disposition": {
+                "default": 1,
+                "dub": 0,
+                "original": 0,
+                "comment": 0,
+                "lyrics": 0,
+                "karaoke": 0,
+                "forced": 0,
+                "hearing_impaired": 0,
+                "visual_impaired": 0,
+                "clean_effects": 0,
+                "attached_pic": 0,
+                "timed_thumbnails": 0,
+                "non_diegetic": 0,
+                "captions": 0,
+                "descriptions": 0,
+                "metadata": 0,
+                "dependent": 0,
+                "still_image": 0,
+                "multilayer": 0
+            },
+            "tags": {
+                "language": "eng",
+                "title": "GRP3 - Inside.Out.2.2024.1080p.WEBRip.DDP5.1.x265.10bit-GRP3",
+                "BPS": "72",
+                "NUMBER_OF_FRAMES": "1626",
+                "NUMBER_OF_BYTES": "50932",
+                "_STATISTICS_WRITING_APP": "mkvmerge v86.0 ('Winter') 64-bit",
+                "_STATISTICS_TAGS": "BPS DURATION NUMBER_OF_FRAMES NUMBER_OF_BYTES",
+                "DURATION": "01:35:15.708000000"
+            }
+        },
+        {
+            "index": 3,
+            "codec_name": "subrip",
+            "codec_long_name": "SubRip subtitle",
+            "codec_type": "subtitle",
+            "codec_tag_string": "[0][0][0][0]",
+            "codec_tag": "0x0000",
+            "r_frame_rate": "0/0",
+            "avg_frame_rate": "0/0",
+            "time_base": "1/1000",
+            "start_pts": 0,
+            "start_time": "0.000000",
+            "duration_ts": 5780500,
+            "duration": "5780.500000",
+            "disposition": {
+                "default": 0,
+                "dub": 0,
+                "original": 0,
+                "comment": 0,
+                "lyrics": 0,
+                "karaoke": 0,
+                "forced": 0,
+                "hearing_impaired": 0,
+                "visual_impaired": 0,
+                "clean_effects": 0,
+                "attached_pic": 0,
+                "timed_thumbnails": 0,
+                "non_diegetic": 0,
+                "captions": 0,
+                "descriptions": 0,
+                "metadata": 0,
+                "dependent": 0,
+                "still_image": 0,
+                "multilayer": 0
+            },
+            "tags": {
+                "language": "eng",
+                "title": "SDH",
+                "BPS": "89",
+                "NUMBER_OF_FRAMES": "2146",
+                "NUMBER_OF_BYTES": "63897",
+                "_STATISTICS_WRITING_APP": "mkvmerge v86.0 ('Winter') 64-bit",
+                "_STATISTICS_TAGS": "BPS DURATION NUMBER_OF_FRAMES NUMBER_OF_BYTES",
+                "DURATION": "01:35:15.632000000"
+            }
+        },
+        {
+            "index": 4,
+            "codec_name": "subrip",
+            "codec_long_name": "SubRip subtitle",
+            "codec_type": "subtitle",
+            "codec_tag_string": "[0][0][0][0]",
+            "codec_tag": "0x0000",
+            "r_frame_rate": "0/0",
+            "avg_frame_rate": "0/0",
+            "time_base": "1/1000",
+            "start_pts": 0,
+            "start_time": "0.000000",
+            "duration_ts": 5780500,
+            "duration": "5780.500000",
+            "disposition": {
+                "default": 0,
+                "dub": 0,
+                "original": 0,
+                "comment": 0,
+                "lyrics": 0,
+                "karaoke": 0,
+                "forced": 0,
+                "hearing_impaired": 0,
+                "visual_impaired": 0,
+                "clean_effects": 0,
+                "attached_pic": 0,
+                "timed_thumbnails": 0,
+                "non_diegetic": 0,
+                "captions": 0,
+                "descriptions": 0,
+                "metadata": 0,
+                "dependent": 0,
+                "still_image": 0,
+                "multilayer": 0
+            },
+            "tags": {
+                "language": "spa",
+                "title": "Latin American",
+                "BPS": "69",
+                "NUMBER_OF_FRAMES": "1639",
+                "NUMBER_OF_BYTES": "48623",
+                "_STATISTICS_WRITING_APP": "mkvmerge v86.0 ('Winter') 64-bit",
+                "_STATISTICS_TAGS": "BPS DURATION NUMBER_OF_FRAMES NUMBER_OF_BYTES",
+                "DURATION": "01:35:15.708000000"
+            }
+        }
+    ],
+    "chapters": [
+        {
+            "id": -2504306831717804743,
+            "time_base": "1/1000000000",
+            "start": 0,
+            "start_time": "0.000000",
+            "end": 190333000000,
+            "end_time": "190.333000",
+            "tags": {
+                "title": "Chapter 01"
+            }
+        },
+        {
+            "id": -7020091778448920635,
+            "time_base": "1/1000000000",
+            "start": 190333000000,
+            "start_time": "190.333000",
+            "end": 324375000000,
+            "end_time": "324.375000",
+            "tags": {
+                "title": "Chapter 02"
+            }
+        },
+        {
+            "id": 7516902785767201936,
+            "time_base": "1/1000000000",
+            "start": 324375000000,
+            "start_time": "324.375000",
+            "end": 428333000000,
+            "end_time": "428.333000",
+            "tags": {
+                "title": "Chapter 03"
+            }
+        },
+        {
+            "id": -8331849231180280697,
+            "time_base": "1/1000000000",
+            "start": 428333000000,
+            "start_time": "428.333000",
+            "end": 596750000000,
+            "end_time": "596.750000",
+            "tags": {
+                "title": "Chapter 04"
+            }
+        },
+        {
+            "id": -122603176107421048,
+            "time_base": "1/1000000000",
+            "start": 596750000000,
+            "start_time": "596.750000",
+            "end": 691791000000,
+            "end_time": "691.791000",
+            "tags": {
+                "title": "Chapter 05"
+            }
+        },
+        {
+            "id": 1397127393984371984,
+            "time_base": "1/1000000000",
+            "start": 691791000000,
+            "start_time": "691.791000",
+            "end": 894708000000,
+            "end_time": "894.708000",
+            "tags": {
+                "title": "Chapter 06"
+            }
+        },
+        {
+            "id": -2892940465405668122,
+            "time_base": "1/1000000000",
+            "start": 894708000000,
+            "start_time": "894.708000",
+            "end": 1034958000000,
+            "end_time": "1034.958000",
+            "tags": {
+                "title": "Chapter 07"
+            }
+        },
+        {
+            "id": 1240737687909310038,
+            "time_base": "1/1000000000",
+            "start": 1034958000000,
+            "start_time": "1034.958000",
+            "end": 1388291000000,
+            "end_time": "1388.291000",
+            "tags": {
+                "title": "Chapter 08"
+            }
+        },
+        {
+            "id": 4903186250365228743,
+            "time_base": "1/1000000000",
+            "start": 1388291000000,
+            "start_time": "1388.291000",
+            "end": 1512666000000,
+            "end_time": "1512.666000",
+            "tags": {
+                "title": "Chapter 09"
+            }
+        },
+        {
+            "id": -93636849112708670,
+            "time_base": "1/1000000000",
+            "start": 1512666000000,
+            "start_time": "1512.666000",
+            "end": 1795333000000,
+            "end_time": "1795.333000",
+            "tags": {
+                "title": "Chapter 10"
+            }
+        },
+        {
+            "id": 8865897352491682156,
+            "time_base": "1/1000000000",
+            "start": 1795333000000,
+            "start_time": "1795.333000",
+            "end": 2088500000000,
+            "end_time": "2088.500000",
+            "tags": {
+                "title": "Chapter 11"
+            }
+        },
+        {
+            "id": 1961971905445297025,
+            "time_base": "1/1000000000",
+            "start": 2088500000000,
+            "start_time": "2088.500000",
+            "end": 2205791000000,
+            "end_time": "2205.791000",
+            "tags": {
+                "title": "Chapter 12"
+            }
+        },
+        {
+            "id": -702782221589666941,
+            "time_base": "1/1000000000",
+            "start": 2205791000000,
+            "start_time": "2205.791000",
+            "end": 2319416000000,
+            "end_time": "2319.416000",
+            "tags": {
+                "title": "Chapter 13"
+            }
+        },
+        {
+            "id": -2279268358254002894,
+            "time_base": "1/1000000000",
+            "start": 2319416000000,
+            "start_time": "2319.416000",
+            "end": 2476375000000,
+            "end_time": "2476.375000",
+            "tags": {
+                "title": "Chapter 14"
+            }
+        },
+        {
+            "id": 4991899889164675926,
+            "time_base": "1/1000000000",
+            "start": 2476375000000,
+            "start_time": "2476.375000",
+            "end": 2592000000000,
+            "end_time": "2592.000000",
+            "tags": {
+                "title": "Chapter 15"
+            }
+        },
+        {
+            "id": -6247238469118175404,
+            "time_base": "1/1000000000",
+            "start": 2592000000000,
+            "start_time": "2592.000000",
+            "end": 2880166000000,
+            "end_time": "2880.166000",
+            "tags": {
+                "title": "Chapter 16"
+            }
+        },
+        {
+            "id": -7205878363898895351,
+            "time_base": "1/1000000000",
+            "start": 2880166000000,
+            "start_time": "2880.166000",
+            "end": 3058833000000,
+            "end_time": "3058.833000",
+            "tags": {
+                "title": "Chapter 17"
+            }
+        },
+        {
+            "id": 6977144786501922229,
+            "time_base": "1/1000000000",
+            "start": 3058833000000,
+            "start_time": "3058.833000",
+            "end": 3133333000000,
+            "end_time": "3133.333000",
+            "tags": {
+                "title": "Chapter 18"
+            }
+        },
+        {
+            "id": -2855943000100639067,
+            "time_base": "1/1000000000",
+            "start": 3133333000000,
+            "start_time": "3133.333000",
+            "end": 3430000000000,
+            "end_time": "3430.000000",
+            "tags": {
+                "title": "Chapter 19"
+            }
+        },
+        {
+            "id": 2987147941302475059,
+            "time_base": "1/1000000000",
+            "start": 3430000000000,
+            "start_time": "3430.000000",
+            "end": 3648583000000,
+            "end_time": "3648.583000",
+            "tags": {
+                "title": "Chapter 20"
+            }
+        },
+        {
+            "id": -722749374258071846,
+            "time_base": "1/1000000000",
+            "start": 3648583000000,
+            "start_time": "3648.583000",
+            "end": 3795875000000,
+            "end_time": "3795.875000",
+            "tags": {
+                "title": "Chapter 21"
+            }
+        },
+        {
+            "id": 881914267262214104,
+            "time_base": "1/1000000000",
+            "start": 3795875000000,
+            "start_time": "3795.875000",
+            "end": 3898791000000,
+            "end_time": "3898.791000",
+            "tags": {
+                "title": "Chapter 22"
+            }
+        },
+        {
+            "id": -660054221069268595,
+            "time_base": "1/1000000000",
+            "start": 3898791000000,
+            "start_time": "3898.791000",
+            "end": 4051791000000,
+            "end_time": "4051.791000",
+            "tags": {
+                "title": "Chapter 23"
+            }
+        },
+        {
+            "id": 3858083270570937851,
+            "time_base": "1/1000000000",
+            "start": 4051791000000,
+            "start_time": "4051.791000",
+            "end": 4208166000000,
+            "end_time": "4208.166000",
+            "tags": {
+                "title": "Chapter 24"
+            }
+        },
+        {
+            "id": -3564923520193389506,
+            "time_base": "1/1000000000",
+            "start": 4208166000000,
+            "start_time": "4208.166000",
+            "end": 4497083000000,
+            "end_time": "4497.083000",
+            "tags": {
+                "title": "Chapter 25"
+            }
+        },
+        {
+            "id": 3312223855672110406,
+            "time_base": "1/1000000000",
+            "start": 4497083000000,
+            "start_time": "4497.083000",
+            "end": 4772708000000,
+            "end_time": "4772.708000",
+            "tags": {
+                "title": "Chapter 26"
+            }
+        },
+        {
+            "id": 1945596446033056315,
+            "time_base": "1/1000000000",
+            "start": 4772708000000,
+            "start_time": "4772.708000",
+            "end": 5002166000000,
+            "end_time": "5002.166000",
+            "tags": {
+                "title": "Chapter 27"
+            }
+        },
+        {
+            "id": -7899358799453987217,
+            "time_base": "1/1000000000",
+            "start": 5002166000000,
+            "start_time": "5002.166000",
+            "end": 5166208000000,
+            "end_time": "5166.208000",
+            "tags": {
+                "title": "Chapter 28"
+            }
+        },
+        {
+            "id": -5176620173489801466,
+            "time_base": "1/1000000000",
+            "start": 5166208000000,
+            "start_time": "5166.208000",
+            "end": 5780500000000,
+            "end_time": "5780.500000",
+            "tags": {
+                "title": "Chapter 29"
+            }
+        }
+    ],
+    "format": {
+        "filename": "P:\\Inside.Out.2.2024.1080p.WEBRip.DDP5.1.x265.10bit-GRP3[TAG]\\Inside.Out.2.2024.1080p.WEBRip.DDP5.1.x265.10bit-GRP3.mkv",
+        "nb_streams": 5,
+        "nb_programs": 0,
+        "nb_stream_groups": 0,
+        "format_name": "matroska,webm",
+        "format_long_name": "Matroska / WebM",
+        "start_time": "0.000000",
+        "duration": "5780.500000",
+        "size": "2489600456",
+        "bit_rate": "3445515",
+        "probe_score": 100,
+        "tags": {
+            "title": "GRP3 - Inside.Out.2.2024.1080p.WEBRip.DDP5.1.x265.10bit-GRP3",
+            "COMMENT": "GRP3 - Inside.Out.2.2024.1080p.WEBRip.DDP5.1.x265.10bit-GRP3",
+            "ENCODER": "Lavf60.5.100"
+        }
+    }
+}

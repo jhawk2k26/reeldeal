@@ -1,0 +1,764 @@
+{
+    "streams": [
+        {
+            "index": 0,
+            "codec_name": "hevc",
+            "codec_long_name": "H.265 / HEVC (High Efficiency Video Coding)",
+            "profile": "Main 10",
+            "level": 153,
+            "codec_type": "video",
+            "codec_tag_string": "[0][0][0][0]",
+            "codec_tag": "0x0000",
+            "width": 3840,
+            "height": 2076,
+            "coded_width": 3840,
+            "coded_height": 2080,
+            "has_b_frames": 2,
+            "sample_aspect_ratio": "1:1",
+            "display_aspect_ratio": "320:173",
+            "pix_fmt": "yuv420p10le",
+            "color_range": "tv",
+            "color_space": "bt2020nc",
+            "color_transfer": "smpte2084",
+            "color_primaries": "bt2020",
+            "chroma_location": "topleft",
+            "view_ids_available": "",
+            "view_pos_available": "",
+            "r_frame_rate": "24000/1001",
+            "avg_frame_rate": "24000/1001",
+            "time_base": "1/1000",
+            "start_pts": 0,
+            "start_time": "0.000000",
+            "extradata_size": 2785,
+            "disposition": {
+                "default": 1,
+                "dub": 0,
+                "original": 0,
+                "comment": 0,
+                "lyrics": 0,
+                "karaoke": 0,
+                "forced": 0,
+                "hearing_impaired": 0,
+                "visual_impaired": 0,
+                "clean_effects": 0,
+                "attached_pic": 0,
+                "timed_thumbnails": 0,
+                "non_diegetic": 0,
+                "captions": 0,
+                "descriptions": 0,
+                "metadata": 0,
+                "dependent": 0,
+                "still_image": 0,
+                "multilayer": 0
+            },
+            "tags": {
+                "BPS": "19134909",
+                "DURATION": "01:32:09.858000000",
+                "NUMBER_OF_FRAMES": "132584",
+                "NUMBER_OF_BYTES": "13226666382",
+                "_STATISTICS_WRITING_APP": "mkvmerge v103.0 ('The Darkness') 64-bit",
+                "_STATISTICS_WRITING_DATE_UTC": "2026-11-18 11:34:36",
+                "_STATISTICS_TAGS": "BPS DURATION NUMBER_OF_FRAMES NUMBER_OF_BYTES"
+            },
+            "side_data_list": [
+                {
+                    "side_data_type": "Mastering display metadata",
+                    "red_x": "11408507/16777216",
+                    "red_y": "5368709/16777216",
+                    "green_x": "2222981/8388608",
+                    "green_y": "11576279/16777216",
+                    "blue_x": "5033165/33554432",
+                    "blue_y": "16106127/268435456",
+                    "white_point_x": "10492471/33554432",
+                    "white_point_y": "689963/2097152",
+                    "min_luminance": "0/1",
+                    "max_luminance": "1000/1"
+                },
+                {
+                    "side_data_type": "DOVI configuration record",
+                    "dv_version_major": 1,
+                    "dv_version_minor": 0,
+                    "dv_profile": 8,
+                    "dv_level": 10,
+                    "rpu_present_flag": 1,
+                    "el_present_flag": 0,
+                    "bl_present_flag": 1,
+                    "dv_bl_signal_compatibility_id": 1,
+                    "dv_md_compression": "none"
+                }
+            ]
+        },
+        {
+            "index": 1,
+            "codec_name": "truehd",
+            "codec_long_name": "TrueHD",
+            "profile": "Dolby TrueHD + Dolby Atmos",
+            "codec_type": "audio",
+            "codec_tag_string": "[0][0][0][0]",
+            "codec_tag": "0x0000",
+            "sample_fmt": "s32",
+            "sample_rate": "48000",
+            "channels": 8,
+            "channel_layout": "7.1",
+            "bits_per_sample": 0,
+            "initial_padding": 0,
+            "seek_preroll": 0,
+            "r_frame_rate": "0/0",
+            "avg_frame_rate": "0/0",
+            "time_base": "1/1000",
+            "start_pts": 0,
+            "start_time": "0.000000",
+            "bits_per_raw_sample": "24",
+            "disposition": {
+                "default": 1,
+                "dub": 0,
+                "original": 0,
+                "comment": 0,
+                "lyrics": 0,
+                "karaoke": 0,
+                "forced": 1,
+                "hearing_impaired": 0,
+                "visual_impaired": 0,
+                "clean_effects": 0,
+                "attached_pic": 0,
+                "timed_thumbnails": 0,
+                "non_diegetic": 0,
+                "captions": 0,
+                "descriptions": 0,
+                "metadata": 0,
+                "dependent": 0,
+                "still_image": 0,
+                "multilayer": 0
+            },
+            "tags": {
+                "language": "eng",
+                "title": "Dolby TrueHD.7.1 with Dolby Atmos",
+                "BPS": "6905095",
+                "DURATION": "01:32:09.884000000",
+                "NUMBER_OF_FRAMES": "6635860",
+                "NUMBER_OF_BYTES": "4773047128",
+                "_STATISTICS_WRITING_APP": "mkvmerge v103.0 ('The Darkness') 64-bit",
+                "_STATISTICS_WRITING_DATE_UTC": "2026-11-18 11:34:36",
+                "_STATISTICS_TAGS": "BPS DURATION NUMBER_OF_FRAMES NUMBER_OF_BYTES"
+            }
+        },
+        {
+            "index": 2,
+            "codec_name": "eac3",
+            "codec_long_name": "ATSC A/52B (AC-3, E-AC-3)",
+            "codec_type": "audio",
+            "codec_tag_string": "[0][0][0][0]",
+            "codec_tag": "0x0000",
+            "mime_codec_string": "ec-3",
+            "sample_fmt": "fltp",
+            "sample_rate": "48000",
+            "channels": 6,
+            "channel_layout": "5.1(side)",
+            "bits_per_sample": 0,
+            "initial_padding": 256,
+            "seek_preroll": 0,
+            "dmix_mode": "0",
+            "ltrt_cmixlev": "0.000000",
+            "ltrt_surmixlev": "0.000000",
+            "loro_cmixlev": "0.000000",
+            "loro_surmixlev": "0.000000",
+            "r_frame_rate": "0/0",
+            "avg_frame_rate": "0/0",
+            "time_base": "1/1000",
+            "start_pts": 0,
+            "start_time": "0.000000",
+            "bit_rate": "768000",
+            "disposition": {
+                "default": 1,
+                "dub": 0,
+                "original": 0,
+                "comment": 0,
+                "lyrics": 0,
+                "karaoke": 0,
+                "forced": 0,
+                "hearing_impaired": 0,
+                "visual_impaired": 0,
+                "clean_effects": 0,
+                "attached_pic": 0,
+                "timed_thumbnails": 0,
+                "non_diegetic": 0,
+                "captions": 0,
+                "descriptions": 0,
+                "metadata": 0,
+                "dependent": 0,
+                "still_image": 0,
+                "multilayer": 0
+            },
+            "tags": {
+                "language": "eng",
+                "title": "Dolby Digital Plus.5.1 @ 768 kb/s",
+                "BPS": "768000",
+                "DURATION": "01:32:09.856000000",
+                "NUMBER_OF_FRAMES": "172808",
+                "NUMBER_OF_BYTES": "530866176",
+                "_STATISTICS_WRITING_APP": "mkvmerge v103.0 ('The Darkness') 64-bit",
+                "_STATISTICS_WRITING_DATE_UTC": "2026-11-18 11:34:36",
+                "_STATISTICS_TAGS": "BPS DURATION NUMBER_OF_FRAMES NUMBER_OF_BYTES"
+            }
+        },
+        {
+            "index": 3,
+            "codec_name": "subrip",
+            "codec_long_name": "SubRip subtitle",
+            "codec_type": "subtitle",
+            "codec_tag_string": "[0][0][0][0]",
+            "codec_tag": "0x0000",
+            "r_frame_rate": "0/0",
+            "avg_frame_rate": "0/0",
+            "time_base": "1/1000",
+            "start_pts": 0,
+            "start_time": "0.000000",
+            "duration_ts": 5529884,
+            "duration": "5529.884000",
+            "disposition": {
+                "default": 0,
+                "dub": 0,
+                "original": 0,
+                "comment": 0,
+                "lyrics": 0,
+                "karaoke": 0,
+                "forced": 0,
+                "hearing_impaired": 0,
+                "visual_impaired": 0,
+                "clean_effects": 0,
+                "attached_pic": 0,
+                "timed_thumbnails": 0,
+                "non_diegetic": 0,
+                "captions": 0,
+                "descriptions": 0,
+                "metadata": 0,
+                "dependent": 0,
+                "still_image": 0,
+                "multilayer": 0
+            },
+            "tags": {
+                "language": "eng",
+                "title": "English Full SRT",
+                "BPS": "60",
+                "DURATION": "01:23:26.544000000",
+                "NUMBER_OF_FRAMES": "1085",
+                "NUMBER_OF_BYTES": "37969",
+                "_STATISTICS_WRITING_APP": "mkvmerge v103.0 ('The Darkness') 64-bit",
+                "_STATISTICS_WRITING_DATE_UTC": "2026-11-18 11:34:36",
+                "_STATISTICS_TAGS": "BPS DURATION NUMBER_OF_FRAMES NUMBER_OF_BYTES"
+            }
+        },
+        {
+            "index": 4,
+            "codec_name": "hdmv_pgs_subtitle",
+            "codec_long_name": "HDMV Presentation Graphic Stream subtitles",
+            "codec_type": "subtitle",
+            "codec_tag_string": "[0][0][0][0]",
+            "codec_tag": "0x0000",
+            "r_frame_rate": "0/0",
+            "avg_frame_rate": "0/0",
+            "time_base": "1/1000",
+            "start_pts": 0,
+            "start_time": "0.000000",
+            "duration_ts": 5529884,
+            "duration": "5529.884000",
+            "disposition": {
+                "default": 0,
+                "dub": 0,
+                "original": 0,
+                "comment": 0,
+                "lyrics": 0,
+                "karaoke": 0,
+                "forced": 0,
+                "hearing_impaired": 0,
+                "visual_impaired": 0,
+                "clean_effects": 0,
+                "attached_pic": 0,
+                "timed_thumbnails": 0,
+                "non_diegetic": 0,
+                "captions": 0,
+                "descriptions": 0,
+                "metadata": 0,
+                "dependent": 0,
+                "still_image": 0,
+                "multilayer": 0
+            },
+            "tags": {
+                "language": "eng",
+                "title": "English Full PGS",
+                "BPS": "36783",
+                "DURATION": "01:23:26.544000000",
+                "NUMBER_OF_FRAMES": "2170",
+                "NUMBER_OF_BYTES": "23019816",
+                "_STATISTICS_WRITING_APP": "mkvmerge v103.0 ('The Darkness') 64-bit",
+                "_STATISTICS_WRITING_DATE_UTC": "2026-11-18 11:34:36",
+                "_STATISTICS_TAGS": "BPS DURATION NUMBER_OF_FRAMES NUMBER_OF_BYTES"
+            }
+        },
+        {
+            "index": 5,
+            "codec_name": "subrip",
+            "codec_long_name": "SubRip subtitle",
+            "codec_type": "subtitle",
+            "codec_tag_string": "[0][0][0][0]",
+            "codec_tag": "0x0000",
+            "r_frame_rate": "0/0",
+            "avg_frame_rate": "0/0",
+            "time_base": "1/1000",
+            "start_pts": 0,
+            "start_time": "0.000000",
+            "duration_ts": 5529884,
+            "duration": "5529.884000",
+            "disposition": {
+                "default": 0,
+                "dub": 0,
+                "original": 0,
+                "comment": 0,
+                "lyrics": 0,
+                "karaoke": 0,
+                "forced": 0,
+                "hearing_impaired": 1,
+                "visual_impaired": 0,
+                "clean_effects": 0,
+                "attached_pic": 0,
+                "timed_thumbnails": 0,
+                "non_diegetic": 0,
+                "captions": 0,
+                "descriptions": 0,
+                "metadata": 0,
+                "dependent": 0,
+                "still_image": 0,
+                "multilayer": 0
+            },
+            "tags": {
+                "language": "eng",
+                "title": "English SDH SRT",
+                "BPS": "66",
+                "DURATION": "01:24:50.460000000",
+                "NUMBER_OF_FRAMES": "1324",
+                "NUMBER_OF_BYTES": "42049",
+                "_STATISTICS_WRITING_APP": "mkvmerge v103.0 ('The Darkness') 64-bit",
+                "_STATISTICS_WRITING_DATE_UTC": "2026-11-18 11:34:36",
+                "_STATISTICS_TAGS": "BPS DURATION NUMBER_OF_FRAMES NUMBER_OF_BYTES"
+            }
+        },
+        {
+            "index": 6,
+            "codec_name": "hdmv_pgs_subtitle",
+            "codec_long_name": "HDMV Presentation Graphic Stream subtitles",
+            "codec_type": "subtitle",
+            "codec_tag_string": "[0][0][0][0]",
+            "codec_tag": "0x0000",
+            "r_frame_rate": "0/0",
+            "avg_frame_rate": "0/0",
+            "time_base": "1/1000",
+            "start_pts": 0,
+            "start_time": "0.000000",
+            "duration_ts": 5529884,
+            "duration": "5529.884000",
+            "disposition": {
+                "default": 0,
+                "dub": 0,
+                "original": 0,
+                "comment": 0,
+                "lyrics": 0,
+                "karaoke": 0,
+                "forced": 0,
+                "hearing_impaired": 1,
+                "visual_impaired": 0,
+                "clean_effects": 0,
+                "attached_pic": 0,
+                "timed_thumbnails": 0,
+                "non_diegetic": 0,
+                "captions": 0,
+                "descriptions": 0,
+                "metadata": 0,
+                "dependent": 0,
+                "still_image": 0,
+                "multilayer": 0
+            },
+            "tags": {
+                "language": "eng",
+                "title": "English SDH PGS",
+                "BPS": "41574",
+                "DURATION": "01:28:14.331000000",
+                "NUMBER_OF_FRAMES": "2650",
+                "NUMBER_OF_BYTES": "27513768",
+                "_STATISTICS_WRITING_APP": "mkvmerge v103.0 ('The Darkness') 64-bit",
+                "_STATISTICS_WRITING_DATE_UTC": "2026-11-18 11:34:36",
+                "_STATISTICS_TAGS": "BPS DURATION NUMBER_OF_FRAMES NUMBER_OF_BYTES"
+            }
+        }
+    ],
+    "chapters": [
+        {
+            "id": 597823507164695056,
+            "time_base": "1/1000000000",
+            "start": 0,
+            "start_time": "0.000000",
+            "end": 93760000000,
+            "end_time": "93.760000",
+            "tags": {
+                "title": "Main Titles"
+            }
+        },
+        {
+            "id": -3982818021561724108,
+            "time_base": "1/1000000000",
+            "start": 93760000000,
+            "start_time": "93.760000",
+            "end": 188271000000,
+            "end_time": "188.271000",
+            "tags": {
+                "title": "Monster In The Closet"
+            }
+        },
+        {
+            "id": 990317110533655023,
+            "time_base": "1/1000000000",
+            "start": 188271000000,
+            "start_time": "188.271000",
+            "end": 291792000000,
+            "end_time": "291.792000",
+            "tags": {
+                "title": "Mr. Waternoose"
+            }
+        },
+        {
+            "id": -7159437012398708960,
+            "time_base": "1/1000000000",
+            "start": 291792000000,
+            "start_time": "291.792000",
+            "end": 437604000000,
+            "end_time": "437.604000",
+            "tags": {
+                "title": "Morning Workout"
+            }
+        },
+        {
+            "id": 7767222364438585829,
+            "time_base": "1/1000000000",
+            "start": 437604000000,
+            "start_time": "437.604000",
+            "end": 552177000000,
+            "end_time": "552.177000",
+            "tags": {
+                "title": "Monstropolis"
+            }
+        },
+        {
+            "id": -2585669750932597361,
+            "time_base": "1/1000000000",
+            "start": 552177000000,
+            "start_time": "552.177000",
+            "end": 644269000000,
+            "end_time": "644.269000",
+            "tags": {
+                "title": "Monsters, Inc."
+            }
+        },
+        {
+            "id": 1543871172947367688,
+            "time_base": "1/1000000000",
+            "start": 644269000000,
+            "start_time": "644.269000",
+            "end": 714464000000,
+            "end_time": "714.464000",
+            "tags": {
+                "title": "Randall"
+            }
+        },
+        {
+            "id": -6213331177723813257,
+            "time_base": "1/1000000000",
+            "start": 714464000000,
+            "start_time": "714.464000",
+            "end": 1046462000000,
+            "end_time": "1046.462000",
+            "tags": {
+                "title": "The Scare Floor"
+            }
+        },
+        {
+            "id": -8928800818675722746,
+            "time_base": "1/1000000000",
+            "start": 1046462000000,
+            "start_time": "1046.462000",
+            "end": 1206747000000,
+            "end_time": "1206.747000",
+            "tags": {
+                "title": "\"23-19!\""
+            }
+        },
+        {
+            "id": 4168703389227900137,
+            "time_base": "1/1000000000",
+            "start": 1206747000000,
+            "start_time": "1206.747000",
+            "end": 1324448000000,
+            "end_time": "1324.448000",
+            "tags": {
+                "title": "End Of The Day"
+            }
+        },
+        {
+            "id": 4103941855813805337,
+            "time_base": "1/1000000000",
+            "start": 1324448000000,
+            "start_time": "1324.448000",
+            "end": 1549089000000,
+            "end_time": "1549.089000",
+            "tags": {
+                "title": "Boo!"
+            }
+        },
+        {
+            "id": 3108972974402074220,
+            "time_base": "1/1000000000",
+            "start": 1549089000000,
+            "start_time": "1549.089000",
+            "end": 1715631000000,
+            "end_time": "1715.631000",
+            "tags": {
+                "title": "Harryhausen's"
+            }
+        },
+        {
+            "id": 8516856089497624369,
+            "time_base": "1/1000000000",
+            "start": 1715631000000,
+            "start_time": "1715.631000",
+            "end": 1867157000000,
+            "end_time": "1867.157000",
+            "tags": {
+                "title": "Back To The Apartment"
+            }
+        },
+        {
+            "id": 8413007159229387379,
+            "time_base": "1/1000000000",
+            "start": 1867157000000,
+            "start_time": "1867.157000",
+            "end": 2090630000000,
+            "end_time": "2090.630000",
+            "tags": {
+                "title": "Bedtime"
+            }
+        },
+        {
+            "id": -757883874589253516,
+            "time_base": "1/1000000000",
+            "start": 2090630000000,
+            "start_time": "2090.630000",
+            "end": 2216297000000,
+            "end_time": "2216.297000",
+            "tags": {
+                "title": "Sneaking Boo To Workout"
+            }
+        },
+        {
+            "id": -7012609548748177034,
+            "time_base": "1/1000000000",
+            "start": 2216297000000,
+            "start_time": "2216.297000",
+            "end": 2330954000000,
+            "end_time": "2330.954000",
+            "tags": {
+                "title": "Potty Break"
+            }
+        },
+        {
+            "id": 1193008381008285906,
+            "time_base": "1/1000000000",
+            "start": 2330954000000,
+            "start_time": "2330.954000",
+            "end": 2428551000000,
+            "end_time": "2428.551000",
+            "tags": {
+                "title": "Randall's Plot"
+            }
+        },
+        {
+            "id": -2476522019176129208,
+            "time_base": "1/1000000000",
+            "start": 2428551000000,
+            "start_time": "2428.551000",
+            "end": 2614946000000,
+            "end_time": "2614.946000",
+            "tags": {
+                "title": "The Wrong Door"
+            }
+        },
+        {
+            "id": -1875021101216210137,
+            "time_base": "1/1000000000",
+            "start": 2614946000000,
+            "start_time": "2614.946000",
+            "end": 2730394000000,
+            "end_time": "2730.394000",
+            "tags": {
+                "title": "Mike On The Run"
+            }
+        },
+        {
+            "id": 7179997835696954905,
+            "time_base": "1/1000000000",
+            "start": 2730394000000,
+            "start_time": "2730.394000",
+            "end": 2888094000000,
+            "end_time": "2888.094000",
+            "tags": {
+                "title": "The Trash Compactor"
+            }
+        },
+        {
+            "id": -2596525603980689568,
+            "time_base": "1/1000000000",
+            "start": 2888094000000,
+            "start_time": "2888.094000",
+            "end": 3037826000000,
+            "end_time": "3037.826000",
+            "tags": {
+                "title": "Mike Kidnapped"
+            }
+        },
+        {
+            "id": -4795423134693846895,
+            "time_base": "1/1000000000",
+            "start": 3037826000000,
+            "start_time": "3037.826000",
+            "end": 3281945000000,
+            "end_time": "3281.945000",
+            "tags": {
+                "title": "The Scream Extractor"
+            }
+        },
+        {
+            "id": 8988314048572463750,
+            "time_base": "1/1000000000",
+            "start": 3281945000000,
+            "start_time": "3281.945000",
+            "end": 3450113000000,
+            "end_time": "3450.113000",
+            "tags": {
+                "title": "Sulley Scares Boo"
+            }
+        },
+        {
+            "id": 7481709577771275578,
+            "time_base": "1/1000000000",
+            "start": 3450113000000,
+            "start_time": "3450.113000",
+            "end": 3822694000000,
+            "end_time": "3822.694000",
+            "tags": {
+                "title": "Banished"
+            }
+        },
+        {
+            "id": -2873887327959408402,
+            "time_base": "1/1000000000",
+            "start": 3822694000000,
+            "start_time": "3822.694000",
+            "end": 3985690000000,
+            "end_time": "3985.690000",
+            "tags": {
+                "title": "Sulley Rescues Boo"
+            }
+        },
+        {
+            "id": -1672330331850372353,
+            "time_base": "1/1000000000",
+            "start": 3985690000000,
+            "start_time": "3985.690000",
+            "end": 4047043000000,
+            "end_time": "4047.043000",
+            "tags": {
+                "title": "\"Schmoopsie Poo!\""
+            }
+        },
+        {
+            "id": 9090580979221577661,
+            "time_base": "1/1000000000",
+            "start": 4047043000000,
+            "start_time": "4047.043000",
+            "end": 4432803000000,
+            "end_time": "4432.803000",
+            "tags": {
+                "title": "The Door Vault"
+            }
+        },
+        {
+            "id": 6189574513992534472,
+            "time_base": "1/1000000000",
+            "start": 4432803000000,
+            "start_time": "4432.803000",
+            "end": 4670249000000,
+            "end_time": "4670.249000",
+            "tags": {
+                "title": "Tricking Waternoose"
+            }
+        },
+        {
+            "id": 5238422688106824443,
+            "time_base": "1/1000000000",
+            "start": 4670249000000,
+            "start_time": "4670.249000",
+            "end": 4885589000000,
+            "end_time": "4885.589000",
+            "tags": {
+                "title": "Goodbye"
+            }
+        },
+        {
+            "id": 7103444575961030451,
+            "time_base": "1/1000000000",
+            "start": 4885589000000,
+            "start_time": "4885.589000",
+            "end": 5048627000000,
+            "end_time": "5048.627000",
+            "tags": {
+                "title": "The Laugh Floor"
+            }
+        },
+        {
+            "id": -6217237824994559181,
+            "time_base": "1/1000000000",
+            "start": 5048627000000,
+            "start_time": "5048.627000",
+            "end": 5106893000000,
+            "end_time": "5106.893000",
+            "tags": {
+                "title": "Kitty!"
+            }
+        },
+        {
+            "id": -4116655593926880705,
+            "time_base": "1/1000000000",
+            "start": 5106893000000,
+            "start_time": "5106.893000",
+            "end": 5529816000000,
+            "end_time": "5529.816000",
+            "tags": {
+                "title": "End Credits"
+            }
+        }
+    ],
+    "format": {
+        "filename": "P:\\Monsters, Inc. 2001 2160p UHD BDRip HEVC 10bit DV HDR TrueHD.7.1 Atmos GRP6.mkv",
+        "nb_streams": 7,
+        "nb_programs": 0,
+        "nb_stream_groups": 0,
+        "format_name": "matroska,webm",
+        "format_long_name": "Matroska / WebM",
+        "start_time": "0.000000",
+        "duration": "5529.884000",
+        "size": "18594314203",
+        "bit_rate": "26900114",
+        "probe_score": 100,
+        "tags": {
+            "creation_time": "2026-11-18T11:34:36.000000Z",
+            "ENCODER": "Lavf62.3.102"
+        }
+    }
+}

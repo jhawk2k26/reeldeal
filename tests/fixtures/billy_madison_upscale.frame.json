@@ -1,0 +1,37 @@
+{
+    "frames": [
+        {
+            "media_type": "video",
+            "stream_index": 0,
+            "key_frame": 1,
+            "pts": 42,
+            "pts_time": "0.042000",
+            "pkt_dts": 42,
+            "pkt_dts_time": "0.042000",
+            "best_effort_timestamp": 42,
+            "best_effort_timestamp_time": "0.042000",
+            "duration": 42,
+            "duration_time": "0.042000",
+            "pkt_pos": "2746",
+            "pkt_size": "1944",
+            "width": 3840,
+            "height": 2160,
+            "crop_top": 0,
+            "crop_bottom": 0,
+            "crop_left": 0,
+            "crop_right": 0,
+            "pix_fmt": "yuvj420p",
+            "sample_aspect_ratio": "1:1",
+            "pict_type": "I",
+            "interlaced_frame": 0,
+            "top_field_first": 0,
+            "lossless": 0,
+            "repeat_pict": 0,
+            "color_range": "pc",
+            "color_space": "bt2020nc",
+            "color_primaries": "bt2020",
+            "color_transfer": "smpte2084",
+            "chroma_location": "left"
+        }
+    ]
+}

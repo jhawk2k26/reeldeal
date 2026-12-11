@@ -1,0 +1,468 @@
+{
+    "streams": [
+        {
+            "index": 0,
+            "codec_name": "hevc",
+            "codec_long_name": "H.265 / HEVC (High Efficiency Video Coding)",
+            "profile": "Main 10",
+            "level": 150,
+            "codec_type": "video",
+            "codec_tag_string": "[0][0][0][0]",
+            "codec_tag": "0x0000",
+            "width": 3840,
+            "height": 1608,
+            "coded_width": 3840,
+            "coded_height": 1608,
+            "has_b_frames": 4,
+            "sample_aspect_ratio": "1:1",
+            "display_aspect_ratio": "160:67",
+            "pix_fmt": "yuv420p10le",
+            "color_range": "tv",
+            "color_space": "bt2020nc",
+            "color_transfer": "smpte2084",
+            "color_primaries": "bt2020",
+            "chroma_location": "topleft",
+            "view_ids_available": "",
+            "view_pos_available": "",
+            "r_frame_rate": "24/1",
+            "avg_frame_rate": "24/1",
+            "time_base": "1/1000",
+            "start_pts": 0,
+            "start_time": "0.000000",
+            "extradata_size": 131,
+            "disposition": {
+                "default": 1,
+                "dub": 0,
+                "original": 0,
+                "comment": 0,
+                "lyrics": 0,
+                "karaoke": 0,
+                "forced": 0,
+                "hearing_impaired": 0,
+                "visual_impaired": 0,
+                "clean_effects": 0,
+                "attached_pic": 0,
+                "timed_thumbnails": 0,
+                "non_diegetic": 0,
+                "captions": 0,
+                "descriptions": 0,
+                "metadata": 0,
+                "dependent": 0,
+                "still_image": 0,
+                "multilayer": 0
+            },
+            "tags": {
+                "BPS": "24333105",
+                "DURATION": "01:47:38.500000000",
+                "NUMBER_OF_FRAMES": "155003",
+                "NUMBER_OF_BYTES": "19644420005",
+                "_STATISTICS_WRITING_APP": "mkvmerge v97.0 ('You Don't Have A Clue') 64-bit",
+                "_STATISTICS_TAGS": "BPS DURATION NUMBER_OF_FRAMES NUMBER_OF_BYTES"
+            },
+            "side_data_list": [
+                {
+                    "side_data_type": "DOVI configuration record",
+                    "dv_version_major": 1,
+                    "dv_version_minor": 0,
+                    "dv_profile": 8,
+                    "dv_level": 6,
+                    "rpu_present_flag": 1,
+                    "el_present_flag": 0,
+                    "bl_present_flag": 1,
+                    "dv_bl_signal_compatibility_id": 1,
+                    "dv_md_compression": "none"
+                }
+            ]
+        },
+        {
+            "index": 1,
+            "codec_name": "eac3",
+            "codec_long_name": "ATSC A/52B (AC-3, E-AC-3)",
+            "profile": "Dolby Digital Plus + Dolby Atmos",
+            "codec_type": "audio",
+            "codec_tag_string": "[0][0][0][0]",
+            "codec_tag": "0x0000",
+            "mime_codec_string": "ec-3",
+            "sample_fmt": "fltp",
+            "sample_rate": "48000",
+            "channels": 6,
+            "channel_layout": "5.1(side)",
+            "bits_per_sample": 0,
+            "initial_padding": 0,
+            "seek_preroll": 0,
+            "dmix_mode": "0",
+            "ltrt_cmixlev": "0.000000",
+            "ltrt_surmixlev": "0.000000",
+            "loro_cmixlev": "0.000000",
+            "loro_surmixlev": "0.000000",
+            "r_frame_rate": "0/0",
+            "avg_frame_rate": "0/0",
+            "time_base": "1/1000",
+            "start_pts": 0,
+            "start_time": "0.000000",
+            "bit_rate": "768000",
+            "disposition": {
+                "default": 1,
+                "dub": 0,
+                "original": 0,
+                "comment": 0,
+                "lyrics": 0,
+                "karaoke": 0,
+                "forced": 0,
+                "hearing_impaired": 0,
+                "visual_impaired": 0,
+                "clean_effects": 0,
+                "attached_pic": 0,
+                "timed_thumbnails": 0,
+                "non_diegetic": 0,
+                "captions": 0,
+                "descriptions": 0,
+                "metadata": 0,
+                "dependent": 0,
+                "still_image": 0,
+                "multilayer": 0
+            },
+            "tags": {
+                "language": "eng",
+                "BPS": "768000",
+                "DURATION": "01:47:38.464000000",
+                "NUMBER_OF_FRAMES": "201827",
+                "NUMBER_OF_BYTES": "620012544",
+                "_STATISTICS_WRITING_APP": "mkvmerge v97.0 ('You Don't Have A Clue') 64-bit",
+                "_STATISTICS_TAGS": "BPS DURATION NUMBER_OF_FRAMES NUMBER_OF_BYTES"
+            }
+        },
+        {
+            "index": 2,
+            "codec_name": "subrip",
+            "codec_long_name": "SubRip subtitle",
+            "codec_type": "subtitle",
+            "codec_tag_string": "[0][0][0][0]",
+            "codec_tag": "0x0000",
+            "r_frame_rate": "0/0",
+            "avg_frame_rate": "0/0",
+            "time_base": "1/1000",
+            "start_pts": 0,
+            "start_time": "0.000000",
+            "duration_ts": 6458500,
+            "duration": "6458.500000",
+            "disposition": {
+                "default": 0,
+                "dub": 0,
+                "original": 0,
+                "comment": 0,
+                "lyrics": 0,
+                "karaoke": 0,
+                "forced": 0,
+                "hearing_impaired": 0,
+                "visual_impaired": 0,
+                "clean_effects": 0,
+                "attached_pic": 0,
+                "timed_thumbnails": 0,
+                "non_diegetic": 0,
+                "captions": 0,
+                "descriptions": 0,
+                "metadata": 0,
+                "dependent": 0,
+                "still_image": 0,
+                "multilayer": 0
+            },
+            "tags": {
+                "language": "eng",
+                "BPS": "62",
+                "DURATION": "01:46:13.958000000",
+                "NUMBER_OF_FRAMES": "1490",
+                "NUMBER_OF_BYTES": "49859",
+                "_STATISTICS_WRITING_APP": "mkvmerge v97.0 ('You Don't Have A Clue') 64-bit",
+                "_STATISTICS_TAGS": "BPS DURATION NUMBER_OF_FRAMES NUMBER_OF_BYTES"
+            }
+        },
+        {
+            "index": 3,
+            "codec_name": "subrip",
+            "codec_long_name": "SubRip subtitle",
+            "codec_type": "subtitle",
+            "codec_tag_string": "[0][0][0][0]",
+            "codec_tag": "0x0000",
+            "r_frame_rate": "0/0",
+            "avg_frame_rate": "0/0",
+            "time_base": "1/1000",
+            "start_pts": 0,
+            "start_time": "0.000000",
+            "duration_ts": 6458500,
+            "duration": "6458.500000",
+            "disposition": {
+                "default": 0,
+                "dub": 0,
+                "original": 0,
+                "comment": 0,
+                "lyrics": 0,
+                "karaoke": 0,
+                "forced": 0,
+                "hearing_impaired": 1,
+                "visual_impaired": 0,
+                "clean_effects": 0,
+                "attached_pic": 0,
+                "timed_thumbnails": 0,
+                "non_diegetic": 0,
+                "captions": 0,
+                "descriptions": 0,
+                "metadata": 0,
+                "dependent": 0,
+                "still_image": 0,
+                "multilayer": 0
+            },
+            "tags": {
+                "language": "eng",
+                "title": "SDH",
+                "BPS": "75",
+                "DURATION": "01:46:17.833000000",
+                "NUMBER_OF_FRAMES": "2110",
+                "NUMBER_OF_BYTES": "60235",
+                "_STATISTICS_WRITING_APP": "mkvmerge v97.0 ('You Don't Have A Clue') 64-bit",
+                "_STATISTICS_TAGS": "BPS DURATION NUMBER_OF_FRAMES NUMBER_OF_BYTES"
+            }
+        },
+        {
+            "index": 4,
+            "codec_name": "subrip",
+            "codec_long_name": "SubRip subtitle",
+            "codec_type": "subtitle",
+            "codec_tag_string": "[0][0][0][0]",
+            "codec_tag": "0x0000",
+            "r_frame_rate": "0/0",
+            "avg_frame_rate": "0/0",
+            "time_base": "1/1000",
+            "start_pts": 0,
+            "start_time": "0.000000",
+            "duration_ts": 6458500,
+            "duration": "6458.500000",
+            "disposition": {
+                "default": 0,
+                "dub": 0,
+                "original": 0,
+                "comment": 0,
+                "lyrics": 0,
+                "karaoke": 0,
+                "forced": 0,
+                "hearing_impaired": 0,
+                "visual_impaired": 0,
+                "clean_effects": 0,
+                "attached_pic": 0,
+                "timed_thumbnails": 0,
+                "non_diegetic": 0,
+                "captions": 0,
+                "descriptions": 0,
+                "metadata": 0,
+                "dependent": 0,
+                "still_image": 0,
+                "multilayer": 0
+            },
+            "tags": {
+                "language": "spa",
+                "title": "Latin American",
+                "BPS": "63",
+                "DURATION": "01:46:25.917000000",
+                "NUMBER_OF_FRAMES": "1523",
+                "NUMBER_OF_BYTES": "50747",
+                "_STATISTICS_WRITING_APP": "mkvmerge v97.0 ('You Don't Have A Clue') 64-bit",
+                "_STATISTICS_TAGS": "BPS DURATION NUMBER_OF_FRAMES NUMBER_OF_BYTES"
+            }
+        },
+        {
+            "index": 5,
+            "codec_name": "subrip",
+            "codec_long_name": "SubRip subtitle",
+            "codec_type": "subtitle",
+            "codec_tag_string": "[0][0][0][0]",
+            "codec_tag": "0x0000",
+            "r_frame_rate": "0/0",
+            "avg_frame_rate": "0/0",
+            "time_base": "1/1000",
+            "start_pts": 0,
+            "start_time": "0.000000",
+            "duration_ts": 6458500,
+            "duration": "6458.500000",
+            "disposition": {
+                "default": 0,
+                "dub": 0,
+                "original": 0,
+                "comment": 0,
+                "lyrics": 0,
+                "karaoke": 0,
+                "forced": 0,
+                "hearing_impaired": 0,
+                "visual_impaired": 0,
+                "clean_effects": 0,
+                "attached_pic": 0,
+                "timed_thumbnails": 0,
+                "non_diegetic": 0,
+                "captions": 0,
+                "descriptions": 0,
+                "metadata": 0,
+                "dependent": 0,
+                "still_image": 0,
+                "multilayer": 0
+            },
+            "tags": {
+                "language": "fre",
+                "BPS": "63",
+                "DURATION": "01:46:25.916000000",
+                "NUMBER_OF_FRAMES": "1505",
+                "NUMBER_OF_BYTES": "50689",
+                "_STATISTICS_WRITING_APP": "mkvmerge v97.0 ('You Don't Have A Clue') 64-bit",
+                "_STATISTICS_TAGS": "BPS DURATION NUMBER_OF_FRAMES NUMBER_OF_BYTES"
+            }
+        }
+    ],
+    "chapters": [
+        {
+            "id": 8879419061381602894,
+            "time_base": "1/1000000000",
+            "start": 0,
+            "start_time": "0.000000",
+            "end": 479750000000,
+            "end_time": "479.750000",
+            "tags": {
+                "title": "Chapter 01"
+            }
+        },
+        {
+            "id": 7235624558165213747,
+            "time_base": "1/1000000000",
+            "start": 479750000000,
+            "start_time": "479.750000",
+            "end": 1039625000000,
+            "end_time": "1039.625000",
+            "tags": {
+                "title": "Chapter 02"
+            }
+        },
+        {
+            "id": 9044209056855580475,
+            "time_base": "1/1000000000",
+            "start": 1039625000000,
+            "start_time": "1039.625000",
+            "end": 1785333000000,
+            "end_time": "1785.333000",
+            "tags": {
+                "title": "Chapter 03"
+            }
+        },
+        {
+            "id": 7205694508947180709,
+            "time_base": "1/1000000000",
+            "start": 1785333000000,
+            "start_time": "1785.333000",
+            "end": 2379916000000,
+            "end_time": "2379.916000",
+            "tags": {
+                "title": "Chapter 04"
+            }
+        },
+        {
+            "id": 2931272311791541108,
+            "time_base": "1/1000000000",
+            "start": 2379916000000,
+            "start_time": "2379.916000",
+            "end": 2906375000000,
+            "end_time": "2906.375000",
+            "tags": {
+                "title": "Chapter 05"
+            }
+        },
+        {
+            "id": 6088686808379800085,
+            "time_base": "1/1000000000",
+            "start": 2906375000000,
+            "start_time": "2906.375000",
+            "end": 3453166000000,
+            "end_time": "3453.166000",
+            "tags": {
+                "title": "Chapter 06"
+            }
+        },
+        {
+            "id": 8283721884761527247,
+            "time_base": "1/1000000000",
+            "start": 3453166000000,
+            "start_time": "3453.166000",
+            "end": 3979625000000,
+            "end_time": "3979.625000",
+            "tags": {
+                "title": "Chapter 07"
+            }
+        },
+        {
+            "id": 653936878560346653,
+            "time_base": "1/1000000000",
+            "start": 3979625000000,
+            "start_time": "3979.625000",
+            "end": 4477041000000,
+            "end_time": "4477.041000",
+            "tags": {
+                "title": "Chapter 08"
+            }
+        },
+        {
+            "id": 601331672288984529,
+            "time_base": "1/1000000000",
+            "start": 4477041000000,
+            "start_time": "4477.041000",
+            "end": 4969750000000,
+            "end_time": "4969.750000",
+            "tags": {
+                "title": "Chapter 09"
+            }
+        },
+        {
+            "id": 5042264207445457700,
+            "time_base": "1/1000000000",
+            "start": 4969750000000,
+            "start_time": "4969.750000",
+            "end": 5381708000000,
+            "end_time": "5381.708000",
+            "tags": {
+                "title": "Chapter 10"
+            }
+        },
+        {
+            "id": 5395377906407005992,
+            "time_base": "1/1000000000",
+            "start": 5381708000000,
+            "start_time": "5381.708000",
+            "end": 5739791000000,
+            "end_time": "5739.791000",
+            "tags": {
+                "title": "Chapter 11"
+            }
+        },
+        {
+            "id": -7091626589581156682,
+            "time_base": "1/1000000000",
+            "start": 5739791000000,
+            "start_time": "5739.791000",
+            "end": 6458500000000,
+            "end_time": "6458.500000",
+            "tags": {
+                "title": "Chapter 12"
+            }
+        }
+    ],
+    "format": {
+        "filename": "P:\\Zootopia.2.2025.2160p.iT.WEB-DL.DDP5.1.Atmos.DV.HDR.H.265-GRP7\\Zootopia.2.2025.2160p.iT.WEB-DL.DDP5.1.Atmos.DV.HDR.H.265-GRP7.mkv",
+        "nb_streams": 6,
+        "nb_programs": 0,
+        "nb_stream_groups": 0,
+        "format_name": "matroska,webm",
+        "format_long_name": "Matroska / WebM",
+        "start_time": "0.000000",
+        "duration": "6458.500000",
+        "size": "20266678112",
+        "bit_rate": "25103882",
+        "probe_score": 100,
+        "tags": {
+            "encoder": "libebml v1.4.5 + libmatroska v1.7.1"
+        }
+    }
+}

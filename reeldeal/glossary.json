@@ -1,0 +1,404 @@
+{
+  "codec": {
+    "term": "Codec",
+    "plain": "The method used to squeeze video (or sound) down to a size you can store and stream. H.264, HEVC and AV1 are codecs.",
+    "why": "Your Rokus have chips for a few codecs. If a file uses one they don't have, Plex has to convert it while you watch.",
+    "nerd": "Coder/decoder. ReelDeal reads it from ffprobe's codec_name (hevc, h264, av1, ...)."
+  },
+  "container": {
+    "term": "Container",
+    "plain": "The file type (MKV, MP4, AVI) that holds the video, sound tracks, subtitles and chapters together. Changing it doesn't change quality.",
+    "why": "MKV and MP4 are fine for Plex on Rokus. Old AVI/WMV files get repackaged by Plex on the fly - light work, no quality loss.",
+    "nerd": "Matroska (.mkv), ISO BMFF (.mp4/.m4v), AVI, MPEG-TS... Remuxing between containers copies the streams untouched."
+  },
+  "hevc": {
+    "term": "HEVC (H.265)",
+    "plain": "A modern codec that gives the same picture as H.264 in roughly a third to half less space. Most 4K and HDR movies use it.",
+    "why": "Both of your Rokus decode HEVC, including 10-bit HDR, so HEVC files play directly. It's also what ReelDeal encodes to.",
+    "nerd": "H.265 / MPEG-H Part 2. ReelDeal's target is HEVC Main10 (10-bit 4:2:0), which Roku 4K players decode in hardware."
+  },
+  "h264": {
+    "term": "H.264 (AVC)",
+    "plain": "The old reliable codec that nearly everything plays. Files are bigger than HEVC for the same quality.",
+    "why": "Both Rokus play normal 8-bit H.264 directly. The rare 10-bit kind (\"Hi10P\", common in anime) can't be decoded, so Plex converts it.",
+    "nerd": "H.264 / MPEG-4 AVC. Roku hardware handles High profile 8-bit; High 10 (Hi10P) isn't supported."
+  },
+  "av1": {
+    "term": "AV1",
+    "plain": "The newest common codec: smaller than HEVC at the same quality, and royalty-free. YouTube and Netflix use it.",
+    "why": "Only some Roku models decode AV1, and Plex support for it on Roku isn't a sure thing, so ReelDeal marks AV1 files \"worth a test\" instead of promising they play.",
+    "nerd": "AOMedia Video 1. The RTX 5080 can encode AV1 with NVENC; the RTX 3090 (Ampere) can only decode it."
+  },
+  "vp9": {
+    "term": "VP9",
+    "plain": "Google's codec, mostly used by YouTube. Rare in movie libraries.",
+    "why": "Rokus use VP9 for YouTube, but Plex playback of VP9 files isn't guaranteed - ReelDeal marks them \"worth a test\".",
+    "nerd": "VP9 profile 0 (8-bit) or profile 2 (10-bit HDR), usually in .webm or .mkv."
+  },
+  "mpeg2": {
+    "term": "MPEG-2",
+    "plain": "The DVD-era codec. Big files for the quality you get.",
+    "why": "Plex will most likely convert MPEG-2 for the Rokus. Re-encoding it to HEVC usually cuts the size by more than half with no visible loss.",
+    "nerd": "MPEG-2 Part 2 / H.262. Used on DVDs and broadcast TV, often interlaced."
+  },
+  "bitrate": {
+    "term": "Bitrate",
+    "plain": "How much data the video uses per second of playback. More data usually means more detail - and a bigger file.",
+    "why": "4K disc rips usually average 50-80 Mbps, which is where Wi-Fi buffering starts. Well-made 4K HEVC files at 15-25 Mbps look excellent and stream easily.",
+    "nerd": "Mbps = megabits per second. The overall average comes from ffprobe; the video track's own rate comes from the stream header or MKV statistics tags (BPS), checked against the overall rate."
+  },
+  "resolution": {
+    "term": "Resolution (4K / 1080p)",
+    "plain": "How many pixels make up each frame. 4K is 3840x2160 - four times the pixels of 1080p (1920x1080).",
+    "why": "Both TVs and both Rokus do 4K. A 1080p movie still looks good (the TV scales it up) and is much smaller.",
+    "nerd": "ReelDeal labels by the real frame size, not the file name: a widescreen 3840x1600 film still counts as 4K."
+  },
+  "frame-rate": {
+    "term": "Frame rate (fps)",
+    "plain": "How many pictures are shown per second. Movies are 24 (really 23.976); TV and sports are often 30 or 60.",
+    "why": "Your Rokus play the usual rates. Anything above 60 fps gets converted by Plex.",
+    "nerd": "23.976 = 24000/1001, a leftover from NTSC TV timing. ReelDeal flags video above 61 fps."
+  },
+  "bit-depth": {
+    "term": "Bit depth (8-bit / 10-bit)",
+    "plain": "How many shades each color can have. 8-bit has 256 steps per color, 10-bit has 1,024 - smoother skies and shadows, less banding.",
+    "why": "HDR needs 10-bit, and both Rokus decode 10-bit HEVC. ReelDeal encodes in 10-bit even for normal (SDR) movies, because it bands less at the same size.",
+    "nerd": "Per channel: 2^8 = 256, 2^10 = 1024. Read from the pixel format (e.g. yuv420p10le) or bits_per_raw_sample."
+  },
+  "chroma": {
+    "term": "Chroma subsampling (4:2:0)",
+    "plain": "Color is stored at lower detail than brightness, because your eyes notice brightness detail far more. Almost every movie uses 4:2:0.",
+    "why": "4:2:0 plays everywhere. Rare 4:2:2 or 4:4:4 files (from cameras or screen recordings) are beyond what Rokus decode, so Plex converts them.",
+    "nerd": "4:2:0 = one color sample per 2x2 block of pixels (half resolution both across and down)."
+  },
+  "interlaced": {
+    "term": "Interlaced video",
+    "plain": "An old TV trick: each frame is sent as two half-frames of alternating lines. Common on DVDs and TV recordings.",
+    "why": "Modern TVs show whole frames, so interlaced video can show \"comb\" lines on motion. Re-encoding with deinterlacing fixes it for good.",
+    "nerd": "field_order tt/bb/tb/bt = interlaced. Common deinterlacers: bwdif, yadif."
+  },
+  "sdr": {
+    "term": "SDR",
+    "plain": "Standard Dynamic Range: the normal picture TVs have shown for decades.",
+    "why": "Plays on everything. Your HDR TVs show SDR fine - it just doesn't have HDR's extra brightness and color.",
+    "nerd": "BT.709 color and gamma, mastered for about 100 nits."
+  },
+  "hdr": {
+    "term": "HDR",
+    "plain": "High Dynamic Range: brighter highlights, deeper shadows and richer color than normal video.",
+    "why": "Both TVs and both Rokus do HDR10. The differences are the extras (Dolby Vision, HDR10+) - each file's TV cards spell out what each TV gets.",
+    "nerd": "PQ (SMPTE ST 2084) or HLG transfer with BT.2020 color. Formats: HDR10, HDR10+, Dolby Vision, HLG."
+  },
+  "hdr10": {
+    "term": "HDR10",
+    "plain": "The basic HDR format every HDR TV supports. Brightness info is set once for the whole movie.",
+    "why": "Both TVs and both Rokus play it. It's ReelDeal's safe target for HDR movies.",
+    "nerd": "PQ transfer, BT.2020 primaries, 10-bit, plus static metadata (mastering display + MaxCLL/MaxFALL)."
+  },
+  "hdr10plus": {
+    "term": "HDR10+",
+    "plain": "HDR10 plus scene-by-scene brightness info, so the TV can tune every scene. Backed by Samsung.",
+    "why": "Your Samsung and both Rokus support HDR10+. It's never harmful: anything that ignores it just shows the plain HDR10 picture underneath.",
+    "nerd": "SMPTE ST 2094-40 dynamic metadata. NVENC encodes don't carry it over, so ReelDeal leaves HDR10+ files alone for now."
+  },
+  "dolby-vision": {
+    "term": "Dolby Vision",
+    "plain": "Dolby's premium HDR, tuned scene by scene. The file, the streamer and the TV all have to support it.",
+    "why": "The Vizio with the Streaming Stick 4K can show Dolby Vision. The Samsung with the Express 4K can't - it shows the HDR10 picture underneath, if the file has one. The kind (\"profile\") matters a lot.",
+    "nerd": "Read from ffprobe's DOVI configuration record: dv_profile, dv_level and dv_bl_signal_compatibility_id."
+  },
+  "dv-profile-5": {
+    "term": "Dolby Vision Profile 5",
+    "plain": "A Dolby Vision type used by streaming services, with no normal HDR backup inside.",
+    "why": "On the Vizio it can show in Dolby Vision (test it - Plex on Roku can be flaky). On the Samsung there's nothing to fall back to, so colors come out purple/green and washed out. Converting it to HDR10 fixes it everywhere.",
+    "nerd": "Single layer in Dolby's IPTPQc2 color space, compatibility id 0. Shown without Dolby processing, it's misread as normal PQ video - hence the tint."
+  },
+  "dv-profile-7": {
+    "term": "Dolby Vision Profile 7",
+    "plain": "The Dolby Vision type on 4K Blu-ray discs, built from two layers.",
+    "why": "Rokus can't do Profile 7, so both TVs get the HDR10 picture underneath - which still looks great. Nothing is broken.",
+    "nerd": "Dual layer: HDR10-compatible base layer + enhancement layer (FEL or MEL) + RPU. Streamers decode the base layer only."
+  },
+  "dv-profile-8": {
+    "term": "Dolby Vision Profile 8",
+    "plain": "Dolby Vision layered on top of a normal HDR10 picture, in a single stream. The most common kind in downloads.",
+    "why": "The Samsung shows the HDR10 picture (fine). The Vizio may show Dolby Vision, but Plex on Roku is hit-and-miss with Profile 8 - worth a test.",
+    "nerd": "Single layer + RPU, no enhancement layer. 8.1 = HDR10-compatible base, 8.2 = SDR, 8.4 = HLG."
+  },
+  "fake-hdr": {
+    "term": "8-bit \"HDR\"",
+    "plain": "A file flagged as HDR that's really 8-bit with no HDR brightness info - usually normal video run through a converter.",
+    "why": "Your TVs switch into HDR mode for it, but there's no real HDR detail to show, so you may see banding or odd brightness. A normal SDR copy would likely look better.",
+    "nerd": "PQ (smpte2084) transfer on an 8-bit stream with no mastering-display or MaxCLL metadata."
+  },
+  "hlg": {
+    "term": "HLG",
+    "plain": "Hybrid Log-Gamma: a broadcast HDR format that also looks okay on non-HDR TVs.",
+    "why": "Both TVs support it. It's rare in movie libraries - mostly from TV recordings and cameras.",
+    "nerd": "ARIB STD-B67 transfer function. Needs no metadata and degrades gracefully on SDR screens."
+  },
+  "color-range": {
+    "term": "Color range (limited / full)",
+    "plain": "Whether pure black and pure white sit at the very ends of the number scale (full) or slightly inside it (limited, the TV standard).",
+    "why": "Movies should be limited range. A wrong flag makes blacks look grey and washed out, or crushes shadow detail.",
+    "nerd": "Limited (tv): 8-bit luma 16-235. Full (pc): 0-255. HDR10 is limited range by convention."
+  },
+  "mastering-display": {
+    "term": "Mastering display info",
+    "plain": "Info inside an HDR10 file about the studio monitor it was graded on - mainly how bright it could go.",
+    "why": "Your TVs can't get as bright as a studio monitor, so they use this to decide how to fit the highlights into what they can show.",
+    "nerd": "SMPTE ST 2086: primaries, white point, min/max luminance (often 1000 or 4000 nits max)."
+  },
+  "maxcll": {
+    "term": "MaxCLL / MaxFALL",
+    "plain": "Two numbers in HDR10 files: the brightest single pixel in the whole movie (MaxCLL) and the brightest average frame (MaxFALL).",
+    "why": "TVs use them to fit the movie's brightness to the panel. If they're missing, TVs fall back to defaults - not a disaster.",
+    "nerd": "CTA-861.3 Content Light Level, in nits (cd/m2)."
+  },
+  "upscaled": {
+    "term": "Upscaled (AI upscale)",
+    "plain": "Video that software blew up from a lower resolution to a higher one, usually labeled \"AI upscale\" in the name.",
+    "why": "It takes up 4K-sized space without 4K detail from the original film. Your TVs already upscale 1080p well on their own.",
+    "nerd": "Flagged from the release name. ReelDeal can't measure real detail, so treat it as a strong hint, not proof."
+  },
+  "audio-channels": {
+    "term": "Channels (2.0 / 5.1 / 7.1)",
+    "plain": "How many speakers the sound mix is made for: 2.0 is stereo, 5.1 is five speakers plus a subwoofer, 7.1 adds two more.",
+    "why": "TV speakers play everything as stereo, so for now 5.1 vs 7.1 makes no difference you can hear. It will once you add a soundbar or receiver.",
+    "nerd": "The \".1\" is the low-frequency effects (LFE) channel. Layout comes from ffprobe's channel_layout."
+  },
+  "dolby-digital": {
+    "term": "Dolby Digital",
+    "plain": "The classic surround sound format (up to 5.1). Every TV, soundbar and Roku handles it.",
+    "why": "It plays directly on both Rokus and both TVs, so it's the compatibility track ReelDeal adds when a movie's only sound track is one the Rokus can't play.",
+    "nerd": "AC-3, up to 5.1 channels and 640 kbps. ReelDeal's added track is AC-3 5.1 at 640 kbps."
+  },
+  "dolby-digital-plus": {
+    "term": "Dolby Digital Plus",
+    "plain": "The newer, more efficient Dolby Digital used by streaming services. It can carry Dolby Atmos.",
+    "why": "Both Rokus pass it straight through, so it plays directly. TV speakers play the regular mix; Atmos needs an Atmos soundbar or receiver.",
+    "nerd": "E-AC-3, up to 7.1; Atmos rides along as JOC (joint object coding)."
+  },
+  "truehd": {
+    "term": "Dolby TrueHD",
+    "plain": "Lossless Dolby sound from Blu-ray discs - the exact studio mix, compressed without throwing anything away. Often carries Atmos.",
+    "why": "Rokus can't play TrueHD, so Plex converts it while you watch and the Atmos is lost. A Dolby Digital track (added, or an existing one made the default) avoids that.",
+    "nerd": "MLP-based lossless coding, up to 7.1 + Atmos objects, often 3-6 Mbps."
+  },
+  "atmos": {
+    "term": "Dolby Atmos",
+    "plain": "Dolby's 3D sound: adds overhead (height) sound on top of surround. It rides inside TrueHD or Dolby Digital Plus tracks.",
+    "why": "You need an Atmos soundbar or receiver to hear it - TV speakers play the normal mix. Atmos inside TrueHD is lost when Plex converts TrueHD for a Roku.",
+    "nerd": "Object-based audio: JOC in DD+, an extension substream in TrueHD. ffprobe reports it in the profile, e.g. \"Dolby TrueHD + Dolby Atmos\"."
+  },
+  "dts": {
+    "term": "DTS",
+    "plain": "A surround sound format from DTS, common in Blu-ray rips.",
+    "why": "Rokus pass DTS through to the TV. Many Samsung TVs can't decode DTS, and ReelDeal assumes yours can't, so Plex converts it there. Whether the Vizio can is unconfirmed - a quick test tells.",
+    "nerd": "DTS core: up to 5.1 at 768 or 1509 kbps."
+  },
+  "dts-hd-ma": {
+    "term": "DTS-HD Master Audio",
+    "plain": "Lossless DTS from Blu-ray: a normal DTS \"core\" plus extra data that rebuilds the exact studio mix.",
+    "why": "A Roku sends only the regular DTS core - good surround, but not the lossless part. On a TV that can't decode DTS, Plex converts it.",
+    "nerd": "Core + extension substream, typically 2-5 Mbps in total."
+  },
+  "aac": {
+    "term": "AAC",
+    "plain": "A common, efficient sound format used by phones, YouTube and many downloads.",
+    "why": "Stereo AAC plays directly on the Rokus. 5.1 AAC gets converted by Plex to Dolby Digital for them - light work, but avoidable.",
+    "nerd": "Advanced Audio Coding (usually AAC-LC)."
+  },
+  "lossless": {
+    "term": "Lossless audio",
+    "plain": "Sound packed like a zip file: nothing thrown away, bit-for-bit the studio master. TrueHD, DTS-HD MA and FLAC are lossless.",
+    "why": "It's big (often 3-5 Mbps), and Rokus can't play the lossless part of TrueHD or DTS-HD MA anyway. On TV speakers you won't hear a difference from Dolby Digital. Worth keeping if a real sound system is coming.",
+    "nerd": "TrueHD (MLP), DTS-HD MA, FLAC; PCM is uncompressed."
+  },
+  "default-track": {
+    "term": "Default track",
+    "plain": "The sound (or subtitle) track a file marks to play first.",
+    "why": "Plex starts with the track marked default (or the one in your language) - not the one your Roku plays best. If a playable Dolby track is already in the file, making it the default is a free fix.",
+    "nerd": "The \"default\" disposition flag. Changed with a remux (ffmpeg -c copy -disposition), no re-encode."
+  },
+  "subtitles": {
+    "term": "Subtitles",
+    "plain": "On-screen text for the dialogue. Some are plain text (SRT); others are pictures of text copied from discs (PGS).",
+    "why": "Text subtitles are easy for Plex and Rokus. Picture subtitles can force Plex to convert the whole video to burn them in.",
+    "nerd": "Text: subrip, ass, mov_text, webvtt. Picture: hdmv_pgs_subtitle, dvd_subtitle, dvb_subtitle."
+  },
+  "pgs": {
+    "term": "PGS subtitles",
+    "plain": "Blu-ray subtitles stored as pictures of text instead of text.",
+    "why": "If you turn one on, Plex may have to convert the whole video to burn the subtitles in - which is when 4K playback stutters. Text (SRT) subtitles avoid it.",
+    "nerd": "Presentation Graphic Stream (hdmv_pgs_subtitle). Turning it into text needs OCR."
+  },
+  "srt": {
+    "term": "SRT subtitles",
+    "plain": "Plain-text subtitles. Tiny, easy to edit, and every player handles them.",
+    "why": "They work on both Rokus without Plex converting anything.",
+    "nerd": "SubRip: numbered cues with timestamps, inside the file or as a separate .srt next to it."
+  },
+  "forced-subs": {
+    "term": "Forced subtitles",
+    "plain": "A subtitle track that shows only the lines you'd otherwise miss, like foreign-language dialogue, even with subtitles off.",
+    "why": "Players that honor the \"forced\" flag show it automatically, so those scenes make sense.",
+    "nerd": "The \"forced\" disposition flag on a subtitle track (or \"Forced\" in its title)."
+  },
+  "direct-play": {
+    "term": "Direct play",
+    "plain": "Plex sends the file exactly as it is and the Roku plays it.",
+    "why": "The goal for every movie: no conversion means no quality loss, no stutter and no load on the Plex PC.",
+    "nerd": "No transcode and no remux: the client streams the original file."
+  },
+  "transcode": {
+    "term": "Transcode (convert)",
+    "plain": "Plex converting a video while you watch, because the Roku can't play something in it.",
+    "why": "Converting just the sound is light work. Converting the picture is heavy (especially 4K HDR), costs quality, and is where stutters come from.",
+    "nerd": "The Plex Transcoder is an ffmpeg fork. Hardware (NVENC) transcoding needs Plex Pass."
+  },
+  "direct-stream": {
+    "term": "Direct stream",
+    "plain": "Plex keeps the picture untouched but repackages the file or converts only the sound.",
+    "why": "Quality stays the same and it's light work. This is what happens when a movie's sound is TrueHD, or DTS on a TV that can't take it.",
+    "nerd": "Video stream copied; audio transcoded and/or container remuxed on the fly."
+  },
+  "remux": {
+    "term": "Remux",
+    "plain": "Re-wrap a file without re-compressing the picture: same video, new packaging or track settings.",
+    "why": "It's how ReelDeal makes quick fixes (changing the default sound track, adding a Dolby Digital track) without touching picture quality.",
+    "nerd": "ffmpeg -map ... -c copy. Takes about as long as copying the file over the network."
+  },
+  "re-encode": {
+    "term": "Re-encode",
+    "plain": "Compress the video again with new settings, usually to make it smaller or more compatible.",
+    "why": "Every re-encode loses a little detail, so ReelDeal only suggests it when the space saved is worth it.",
+    "nerd": "Decode, then encode again (e.g. HEVC 10-bit with NVENC). Unlike a remux, this is lossy."
+  },
+  "generation-loss": {
+    "term": "Generation loss",
+    "plain": "Quality lost each time a video is compressed again - like a photocopy of a photocopy.",
+    "why": "Your files are already compressed once. Big, high-quality sources (disc rips) can be shrunk with no visible loss; already-small downloads aren't worth squeezing again.",
+    "nerd": "Each lossy encode quantizes again and the errors stack. Remuxing doesn't cause it."
+  },
+  "vmaf": {
+    "term": "VMAF",
+    "plain": "A 0-100 score from Netflix that predicts how close an encode looks to the original. From about 95 up, most people can't tell them apart.",
+    "why": "ReelDeal's \"Excellent\" quality target is a VMAF of about 95, so shrinking a movie doesn't visibly hurt it.",
+    "nerd": "Video Multi-method Assessment Fusion; ffmpeg's libvmaf filter compares the encode frame by frame against the source."
+  },
+  "nvenc": {
+    "term": "NVENC",
+    "plain": "The video encoder chip built into NVIDIA graphics cards. Much faster than the processor, at a small cost in file size.",
+    "why": "Most NVIDIA cards from the last several years have one. ReelDeal's estimates are calibrated on an RTX 5080; only RTX 40-series and newer can also encode AV1.",
+    "nerd": "ffmpeg hevc_nvenc / av1_nvenc. RTX 30-series (Ampere) has no AV1 encoder; RTX 40/50 do."
+  },
+  "crf": {
+    "term": "CRF / CQ (quality dial)",
+    "plain": "A \"target quality\" dial for encoders: lower numbers mean better quality and bigger files. The encoder spends whatever each scene needs.",
+    "why": "ReelDeal's presets set this for you, so you pick \"Excellent\" or \"Good\" instead of a number.",
+    "nerd": "CRF for x264/x265/SVT-AV1; NVENC's equivalent is -rc vbr -cq N. The same number doesn't mean the same quality across encoders."
+  },
+  "roku": {
+    "term": "Roku",
+    "plain": "The streamers on your TVs: a Roku Streaming Stick 4K on the Vizio and a Roku Express 4K on the Samsung.",
+    "why": "What each Roku can decode decides whether Plex plays a file directly or converts it. The Streaming Stick does Dolby Vision; the Express doesn't.",
+    "nerd": "Streaming Stick 4K: Dolby Vision, HDR10+, HDR10, HLG. Express 4K: HDR10+, HDR10, HLG."
+  },
+  "wifi-buffering": {
+    "term": "Buffering over Wi-Fi",
+    "plain": "When the network can't deliver data as fast as the movie plays, the picture pauses to catch up.",
+    "why": "Both TVs are on Wi-Fi. Very high-bitrate files are the usual cause. Shrinking them, or wiring the Plex PC to the router, fixes it.",
+    "nerd": "Peaks matter more than the average: a 60 Mbps-average disc rip can spike past 100 Mbps in action scenes."
+  },
+  "ballpark": {
+    "term": "Ballpark estimate",
+    "plain": "A quick estimate from math, not a test encode. The real result can be about a third bigger or smaller.",
+    "why": "Good enough to see which movies are worth your time. A real sample encode replaces it with a measured number.",
+    "nerd": "From resolution, frame rate, HDR and source-codec efficiency against a bits-per-pixel target for NVENC HEVC 10-bit at VMAF ~95. +/-35%."
+  },
+  "broken-file": {
+    "term": "Broken file",
+    "plain": "A file that can't play as a video: damaged, cut short, or not really a video at all.",
+    "why": "Re-encoding can't fix it. Replace it with a good copy.",
+    "nerd": "ffprobe found no decodable video stream or no duration, or reported an error."
+  },
+  "incomplete-download": {
+    "term": "Incomplete download",
+    "plain": "A file that's still downloading - or a download that stopped partway.",
+    "why": "It isn't playable yet. If it has sat there for days, the download probably died: restart it or delete it.",
+    "nerd": "Spotted by temporary extensions like .part, .!qB, .crdownload and .partial."
+  },
+  "duplicate": {
+    "term": "Duplicate",
+    "plain": "The same movie stored more than once - often a 4K and a 1080p copy, or two different downloads.",
+    "why": "Plex shows them as versions of one movie. Keeping only the best one frees space.",
+    "nerd": "Matched on parsed title + year. ReelDeal never deletes anything on its own."
+  },
+  "free-fix": {
+    "term": "Free fix",
+    "plain": "A fix that leaves the picture alone: just changing which sound track plays first.",
+    "why": "Seconds of work, no quality loss, and Plex stops converting the sound.",
+    "nerd": "A remux with a changed \"default\" disposition."
+  },
+  "filename-fib": {
+    "term": "Filename fib",
+    "plain": "The file name promises something the file doesn't actually have, like \"2160p\" on a 1080p video or \"DV\" with no Dolby Vision.",
+    "why": "Release names are typed by people. ReelDeal checks the actual video, so you know what you really have. A wrong codec tag (x264 on an HEVC file) is harmless and only noted on the file.",
+    "nerd": "Name tags parsed with guessit, compared with the ffprobe results."
+  },
+  "test-clip": {
+    "term": "Worth a test",
+    "plain": "ReelDeal can't be sure how this plays on that TV, so it says so instead of guessing.",
+    "why": "Some combos depend on Plex and TV quirks (Dolby Vision on Roku, DTS on the Vizio). Play a minute of it on that TV and you'll know for good.",
+    "nerd": "Unknown capabilities are stored as null in the device profiles; playing the file once settles them."
+  },
+  "nerd-stats": {
+    "term": "Nerd stats",
+    "plain": "Every technical detail about the file, straight from the analyzer.",
+    "why": "Not needed day to day, but handy for troubleshooting or double-checking ReelDeal's conclusions.",
+    "nerd": "Raw ffprobe JSON (-show_format -show_streams -show_chapters)."
+  },
+  "plex-naming": {
+    "term": "Plex naming",
+    "plain": "Plex works out which show and episode a file is from its folders and name, like South Park\\Season 03\\South Park S03E05.mkv.",
+    "why": "Files with no season and episode number usually don't show up in Plex, or show up as the wrong episode. Specials go in a Season 00 folder as S00E01, S00E02...",
+    "nerd": "Plex TV naming: Show Name\\Season XX\\Show Name - sXXeYY - optional title.ext. Date-based shows can use YYYY-MM-DD instead."
+  },
+  "safe-swap": {
+    "term": "Safe swap",
+    "plain": "How ReelDeal replaces a movie without ever risking it. The new file is made on this PC, checked, copied next to the original, checked again, and only then do the two trade places.",
+    "why": "If anything goes wrong at any step, the original is still sitting where it was, untouched.",
+    "nerd": "Verify (length +/-0.5 s, track counts, codec, resolution, HDR10 metadata, default audio, a decode test), copy to <name>.reeldeal-tmp with a SHA-256 check, rename the original into quarantine, rename the new file into place."
+  },
+  "quarantine": {
+    "term": "Quarantine",
+    "plain": "A hidden folder on the same drive (.reeldeal-quarantine) where ReelDeal parks each original after replacing it. Nothing in there is ever deleted automatically.",
+    "why": "It's your undo button. Once you've watched the new version and you're happy, you can delete the originals yourself to get the space back.",
+    "nerd": "Same folder layout as the library, plus a .plexignore so Plex doesn't list the originals twice. A move on the same drive is a rename, so it's instant."
+  },
+  "preset": {
+    "term": "Quality preset",
+    "plain": "How hard ReelDeal squeezes when it shrinks a movie: Excellent, Great or Good.",
+    "why": "Excellent looks the same as the original to almost everyone. Good saves more space, and you might spot the difference on a big TV in dark scenes.",
+    "nerd": "Target VMAF 95 / 93 / 90 (average), with the worst 5% of frames no more than 3 points lower. A test sample finds the strongest compression that still hits it."
+  },
+  "undo": {
+    "term": "Undo",
+    "plain": "Puts the original back from quarantine and sets the new file aside.",
+    "why": "Changed your mind, or the new file misbehaves on a TV? One click and it's as if nothing happened.",
+    "nerd": "Checks the original is the same file that went into quarantine (size, date, and a hash of its first and last 16 MB), moves the new file to <name>.reeldeal-undone, then moves the original back."
+  },
+  "truncated": {
+    "term": "Cut-off recording",
+    "plain": "A clip whose recording stopped before the camera finished writing it - usually the battery died or the drone crashed. The video data is there, but the index that tells players where each frame is was never written.",
+    "why": "No player (and no ReelDeal shrink) can open it as it is. It isn't junk though: a repair tool can usually rebuild it, so don't delete it.",
+    "nerd": "MP4/MOV keeps its index in the 'moov' atom, written at the end of recording. ffprobe says 'moov atom not found'. untrunc rebuilds the moov from a healthy reference clip shot on the same drone with the same settings."
+  },
+  "drone-footage": {
+    "term": "Drone footage",
+    "plain": "A folder you marked as drone or camera footage. ReelDeal only asks one question about these: can they get smaller without looking worse?",
+    "why": "Nobody watches raw drone clips through Plex, so TV checks and Plex naming don't apply. What matters is keeping the date it was shot, the GPS position and the picture quality.",
+    "nerd": "Footage sources skip device checks and naming rules, use about twice the movie bits-per-pixel target (motion, foliage, water), keep creation_time/location tags, data tracks and source bit depth on a shrink, and copy the original's file dates onto the new file."
+  }
+}

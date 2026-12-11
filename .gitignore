@@ -1,0 +1,22 @@
+# dev bridge logs (command audit + job output)
+.devlog/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# downloaded tools + caches (FFmpeg is fetched by tools/setup/get-ffmpeg.ps1)
+.cache/
+tools/ffmpeg/
+
+# build output
+dist/
+build/
+
+# local scratch: sync bundles, test encodes, samples, benchmark output
+.sync/
+scratch/
+*.log
