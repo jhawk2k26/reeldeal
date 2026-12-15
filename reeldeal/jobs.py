@@ -466,6 +466,21 @@ class JobRunner:
         self._notify(job_id)
         return done
 
+    def clear_history(self) -> int:
+        """Forget failed, skipped, cancelled and undone jobs. Done jobs stay (Undo records, test-clip answers),
+        active ones are never touched, and neither is a job with a swap journal (it says where the files are)."""
+        with self._session() as conn:
+            with self._cond:
+                q = ("SELECT id FROM jobs WHERE state IN ('failed', 'cancelled', 'undone') AND journal IS NULL")
+                ids = [r["id"] for r in conn.execute(q) if r["id"] not in self._running and r["id"] not in self._undoing]
+                with db._write_lock:
+                    conn.executemany("DELETE FROM jobs WHERE id = ?", [(i,) for i in ids])
+                    conn.commit()
+        root = self.work_root()
+        for i in ids:  # kept resume chunks: nobody can retry them now (and a reused id must start clean)
+            shutil.rmtree(root / f"job-{i}", ignore_errors=True)
+        return len(ids)
+
     def get(self, job_id: int) -> dict | None:
         with self._session() as conn:
             return db.job_get(conn, job_id)
@@ -683,6 +698,10 @@ class JobRunner:
                 outcome = {"state": "failed", "error": str(e)}
                 retryable = e.retryable
                 discard = e.discard_work
+                if plan is None and not retryable:
+                    # refused by the preflight or the builder before ffmpeg ran: no file was touched.
+                    # Still "failed" (FINAL/RETRYABLE depend on it); the Queue page shows it as "Skipped".
+                    outcome["result"] = {"refused": True}
         except OSError as e:  # the NAS dropped, a file vanished mid-copy...: worth another go
             outcome = {"state": "failed", "error": f"{type(e).__name__}: {e}"[:500]}
             retryable = not ctx.cancelled.is_set()
