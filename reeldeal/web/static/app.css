@@ -303,3 +303,22 @@ tr.item:focus td, tr.group:focus td { background: rgba(45, 212, 191, 0.08); outl
 .cu-type { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; font-weight: 600; }
 .cu-type input { font-family: var(--mono); letter-spacing: 1px; }
 @media (max-width: 640px) { .cu-file { grid-template-columns: 1fr; } .cu-size { text-align: left; } }
+
+/* ---------- phone menu: links fold into a three-line dropdown */
+.navtoggle { display: none; }
+@media (max-width: 860px) {
+  .topbar { gap: 10px; padding: 8px 12px; margin: 8px 8px 0; }
+  .brand { flex: 1; min-width: 0; }
+  .scanpill { max-width: 38vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 5px 10px; font-size: 12px; }
+  .jobpill { margin-left: 0; }
+  .navtoggle { display: inline-flex; flex-direction: column; justify-content: center; gap: 4px; width: 40px; height: 36px; padding: 0 10px;
+    border: 1px solid var(--line-strong); border-radius: 10px; background: rgba(255, 255, 255, 0.05); cursor: pointer; flex: none; }
+  .navtoggle span { display: block; height: 2px; border-radius: 2px; background: var(--text); transition: transform .2s, opacity .2s; }
+  .nav-open .navtoggle span:nth-child(1) { transform: translateY(6px) rotate(45deg); }
+  .nav-open .navtoggle span:nth-child(2) { opacity: 0; }
+  .nav-open .navtoggle span:nth-child(3) { transform: translateY(-6px) rotate(-45deg); }
+  nav { display: none; position: absolute; top: calc(100% + 6px); right: 0; left: 0; flex-direction: column; gap: 2px; padding: 8px;
+    border-radius: 14px; background: rgba(12, 19, 33, 0.97); border: 1px solid var(--line-strong); box-shadow: var(--shadow); }
+  .nav-open nav { display: flex; }
+  nav a, nav a:hover { padding: 12px 14px; font-size: 15px; }
+}
