@@ -52,3 +52,20 @@ def test_tailnet_through_the_real_proxy(live):
     assert get("mypc.tail123.ts.net", "fd7a:115c:a1e0::1234").status_code == 200
     assert get("mypc.tail123.ts.net", "203.0.113.9").status_code == 403  # not a tailnet address
     assert get("evil.com", "100.101.102.103").status_code == 403
+
+
+def test_tailnet_name_learned_after_late_start(tmp_path, monkeypatch):
+    """Started before Tailscale was up: the name is asked again (throttled) instead of locking the phone out."""
+    names = iter([None, "mypc.tail123.ts.net"])
+    monkeypatch.setattr(server, "tailnet_name", lambda: next(names, "mypc.tail123.ts.net"))
+    clock = [1000.0]
+    monkeypatch.setattr(server, "_clock", lambda: clock[0])
+    data = tmp_path / "data"
+    data.mkdir()
+    from fastapi.testclient import TestClient
+    c = TestClient(server.create_app(data), client=("100.101.102.103", 5000))
+    h = {"Host": "mypc.tail123.ts.net"}
+    assert c.get("/api/status", headers=h).status_code == 403   # too soon to ask again
+    clock[0] += 31
+    assert c.get("/api/status", headers={"Host": "other.tail123.ts.net"}).status_code == 403  # asks, learns mypc
+    assert c.get("/api/status", headers=h).status_code == 200

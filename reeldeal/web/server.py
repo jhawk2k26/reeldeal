@@ -9,6 +9,7 @@ import os
 import subprocess
 import shutil
 import threading
+import time
 from collections import defaultdict
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
@@ -42,6 +43,7 @@ def tailnet_name() -> str | None:
         return None
 
 
+_clock = time.monotonic  # patched in tests
 TAILNET_NETS = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
 
 
@@ -217,13 +219,27 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     # Phone access over Tailscale (`tailscale serve --bg 8795`): tailnet-only HTTPS, proxied from this PC.
     tailnet_hosts = {h for h in [tailnet_name(), *((settings.data.get("web") or {}).get("tailnet_hosts") or [])] if h}
+    recheck = {"at": _clock()}
+
+    def knows_tailnet_host(host: str) -> bool:
+        """If the app started before Tailscale was up, it doesn't know its name yet: ask again,
+        at most every 30 s, when a tailnet address asks for an unknown *.ts.net name."""
+        if host in tailnet_hosts:
+            return True
+        if host.endswith(".ts.net") and _clock() - recheck["at"] >= 30:
+            recheck["at"] = _clock()
+            name = tailnet_name()
+            if name:
+                tailnet_hosts.add(name)
+        return host in tailnet_hosts
 
     @app.middleware("http")
     async def local_only(request: Request, call_next):
         # Host check stops DNS-rebinding pages from talking to us; the custom header stops
         # other websites from making changes (a cross-site form can't set it).
         host = host_only(request.headers.get("host"))
-        via_tailnet = host in tailnet_hosts and tailnet_peer(request.client.host if request.client else "")
+        peer = request.client.host if request.client else ""
+        via_tailnet = tailnet_peer(peer) and knows_tailnet_host(host)
         if host not in LOCAL_HOSTS and not via_tailnet:
             return JSONResponse({"error": "ReelDeal only answers on this computer (127.0.0.1)."}, status_code=403)
         if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("x-reeldeal") != "1":
