@@ -54,10 +54,11 @@ CANCELLABLE = ("queued", "running", "verifying")  # once files are being swapped
 class JobError(Exception):
     """A refusal the API passes straight to the user: plain English plus an HTTP status."""
 
-    def __init__(self, message: str, status: int = 400, retryable: bool = False):
+    def __init__(self, message: str, status: int = 400, retryable: bool = False, discard_work: bool = False):
         super().__init__(message)
         self.status = status
         self.retryable = retryable  # True: trying again later might work (ffmpeg crash, network); False: a refusal
+        self.discard_work = discard_work  # True: the work itself is bad (failed verify, grew): keep no chunks
 
 
 @dataclass
@@ -239,7 +240,6 @@ class JobRunner:
 
     def recover(self) -> int:
         """After a crash or close: queue interrupted jobs again, and finish or roll back a half-done swap."""
-        from .swap import reconcile
         n = 0
         with self._session() as conn:
             for j in db.jobs_active(conn):
@@ -247,22 +247,7 @@ class JobRunner:
                     continue
                 n += 1
                 if j["state"] == "swapping":
-                    outcome, undo, msg = reconcile(j.get("journal") or {})
-                    if outcome == "completed":  # both renames happened: it's done, and Undo works
-                        self._update(j["id"], state="done", error=None, finished=time.time(), eta_sec=None, progress=1.0,
-                                     stage=None, journal=None, undo=undo,
-                                     result={**(j.get("result") or {}), "note": msg})
-                        try:
-                            self.rescan(undo["original"])
-                        except Exception:
-                            pass
-                        continue
-                    if outcome == "unknown":  # don't guess with someone's movie: stop and say exactly what's where
-                        self._update(j["id"], state="failed", error=msg, finished=time.time(), eta_sec=None,
-                                     stage=None)
-                        continue
-                    # untouched / rolled back: the original is in place, so just run it again
-                    self._requeue(j, f"App closed during the swap; {msg}. Running it again.", restart=True)
+                    self._reconcile_swap(j)
                     continue
                 self._requeue(j, "App closed while it was running; picking it up again.", restart=True)
             keep = {j["id"] for j in db.jobs_active(conn)}
@@ -282,6 +267,47 @@ class JobRunner:
             if j["id"] not in keep:
                 self._update(j["id"], resume=None)
         return n
+
+    def _reconcile_swap(self, j: dict) -> bool:
+        """Finish or roll back one swap that was cut off. If the drive can't be reached (NAS offline at start,
+        a flaky share), touch nothing and say so: the queue loop tries again every minute. Returns True when
+        the job was settled."""
+        from .swap import reconcile
+        journal = j.get("journal") or {}
+        orig = journal.get("original")
+        try:
+            if orig and not Path(orig).parent.exists():
+                raise OSError(f"can't reach {Path(orig).parent}")
+            outcome, undo, msg = reconcile(journal)
+        except OSError as e:
+            self._update(j["id"], stage="waiting for the drive",
+                         error=f"The app stopped in the middle of swapping files and the drive isn't reachable ({e}). "
+                               "Nothing was touched; ReelDeal finishes or rolls it back by itself once the drive is back.")
+            return False
+        if outcome == "completed":  # both renames happened: it's done, and Undo works
+            self._update(j["id"], state="done", error=None, finished=time.time(), eta_sec=None, progress=1.0,
+                         stage=None, journal=None, undo=undo, result={**(j.get("result") or {}), "note": msg})
+            try:
+                self.rescan(undo["original"])
+            except Exception:
+                pass
+        elif outcome == "unknown":  # don't guess with someone's movie: stop and say exactly what's where
+            self._update(j["id"], state="failed", error=msg, finished=time.time(), eta_sec=None, stage=None)
+        else:  # untouched / rolled back: the original is in place, so just run it again
+            self._requeue(j, f"App closed during the swap; {msg}. Running it again.", restart=True)
+        return True
+
+    def _retry_swaps(self) -> None:
+        """Swaps left waiting for their drive by recover(): try them again (only ones no thread is running)."""
+        with self._session() as conn:
+            ids = [j["id"] for j in db.jobs_active(conn) if j["state"] == "swapping"]
+            for jid in ids:
+                with self._cond:
+                    if jid in self._running:
+                        continue
+                    cur = db.job_get(conn, jid)
+                if cur and cur["state"] == "swapping":
+                    self._reconcile_swap(cur)
 
     def _requeue(self, job: dict, why: str, restart: bool = False, wait: float = 0) -> None:
         fields = {"state": "queued", "error": why, "eta_sec": None, "speed": None, "stage": why,
@@ -324,6 +350,8 @@ class JobRunner:
                 if action in ENCODE_ACTIONS:  # a typo in the options fails now, not hours later when it starts
                     from .encoders import options_for
                     options_for(file, params)
+                if action == "shrink":
+                    self._check_worth_shrinking(conn, file, params)
                 self.preflight(action, file, self.work_root(), params)
             with self._cond:
                 if file_id is not None:
@@ -458,6 +486,9 @@ class JobRunner:
         try:
             if busy:
                 raise JobError(f"It already has a {busy['action']} job ({busy['state']}).")
+            if action == "shrink":
+                with self._session() as conn:
+                    self._check_worth_shrinking(conn, file, params)
             out["space"] = self.preflight(action, file, self.work_root(), params) or {}
         except JobError as e:
             out["problem"] = str(e)
@@ -480,6 +511,11 @@ class JobRunner:
         lanes = self.lane_limit(LANES[action])
         return {"tag": tag, "action": action, "count": n, "share_bytes": share, "work_bytes": biggest,
                 "seconds": seconds, "lanes": lanes, "wall_seconds": int(seconds / max(1, min(lanes, n or 1)))}
+
+    def _check_worth_shrinking(self, conn, file: dict, params: dict | None) -> None:
+        from .safety import check_worth_shrinking
+        samples = [x for x in db.samples_valid(conn, file["id"], file.get("size"), file.get("mtime")) if x.get("passed")]
+        check_worth_shrinking(file, params, samples, self._factors())
 
     def _bulk_rows(self, tag: str, action: str, conn=None):
         """Readable videos in a group. A video the free fix already solves doesn't need a new DD track too."""
@@ -557,8 +593,15 @@ class JobRunner:
                 pass
 
     def _loop(self) -> None:
+        last_swap_check = time.monotonic()
         try:
             while not self._stop.is_set():
+                if time.monotonic() - last_swap_check >= 60:
+                    last_swap_check = time.monotonic()
+                    try:
+                        self._retry_swaps()
+                    except Exception:
+                        pass  # never let a recovery retry kill the queue
                 with self._cond:
                     if not self._start_ready():
                         self._cond.wait(1.0)
@@ -601,6 +644,7 @@ class JobRunner:
         tail: deque[str] = deque(maxlen=40)
         outcome: dict = {"state": "failed", "error": "stopped for an unknown reason"}
         retryable = False
+        discard = False
         plan: Plan | None = None
         self._notify(jid)  # "running" (set by the loop), from this thread so it can't overtake "queued" or trail "done"
         try:
@@ -638,15 +682,22 @@ class JobRunner:
             else:
                 outcome = {"state": "failed", "error": str(e)}
                 retryable = e.retryable
+                discard = e.discard_work
         except OSError as e:  # the NAS dropped, a file vanished mid-copy...: worth another go
             outcome = {"state": "failed", "error": f"{type(e).__name__}: {e}"[:500]}
             retryable = not ctx.cancelled.is_set()
         except Exception as e:  # a bug must fail the job, never hang the queue
             outcome = {"state": "failed", "error": f"{type(e).__name__}: {e}"[:500]}
         finally:
-            resumable = plan is not None and plan.chunked is not None and outcome["state"] in ("failed", "queued")
+            resumable = (plan is not None and plan.chunked is not None and outcome["state"] in ("failed", "queued")
+                         and not discard)
             if not resumable:
                 shutil.rmtree(ctx.work, ignore_errors=True)
+            elif outcome["state"] == "failed":
+                try:  # keep the chunks (the slow part); the joined file is redone in a minute by the retry
+                    Path(plan.chunked.out).unlink(missing_ok=True)
+                except OSError:
+                    pass
             fields = {"finished": time.time(), "eta_sec": None, "speed": None, "stage": None,
                       "log_tail": "\n".join(tail)[-4000:] or None, **outcome}
             if outcome["state"] == "done":

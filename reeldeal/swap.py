@@ -58,7 +58,7 @@ def stream_counts(raw: dict) -> dict:
 def probe_output(path: Path, timeout: float = 120) -> tuple[dict, dict]:
     raw, err = tools.ffprobe(str(path), timeout=timeout)
     if raw is None or err:
-        raise JobError(f"Verify failed: couldn't read the new file ({err or 'no output'}).")
+        raise JobError(f"Verify failed: couldn't read the new file ({err or 'no output'}).", discard_work=True)
     frame = None
     if any(s.get("codec_type") == "video" and s.get("color_transfer") in ("smpte2084", "arib-std-b67") for s in raw.get("streams") or []):
         frame = tools.ffprobe_first_frame(str(path), timeout=60)
@@ -141,7 +141,7 @@ def decode_test(ctx: Ctx, path: Path, duration: float, v_index: int = 0) -> None
         if rc != 0 or err.strip():
             where = f" at {start:.0f} s" if start is not None else ""
             first = (err.strip().splitlines() or [f"exit code {rc}"])[0]
-            raise JobError(f"Verify failed: the new file doesn't decode cleanly{where}: {first}"[:400])
+            raise JobError(f"Verify failed: the new file doesn't decode cleanly{where}: {first}"[:400], discard_work=True)
 
 
 def verify(ctx: Ctx, out_path: Path, expect: Expect) -> dict:
@@ -151,7 +151,7 @@ def verify(ctx: Ctx, out_path: Path, expect: Expect) -> dict:
     out_raw, out = probe_output(out_path)
     problems = check_output(src_raw, src, out_raw, out, expect)
     if problems:
-        raise JobError("Verify failed, the original was not touched: " + "; ".join(problems) + ".")
+        raise JobError("Verify failed, the original was not touched: " + "; ".join(problems) + ".", discard_work=True)
     if expect.decode_test:
         v_index = (out.get("video") or {}).get("v_index") or 0
         decode_test(ctx, out_path, out.get("duration") or 0, v_index=v_index)

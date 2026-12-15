@@ -44,6 +44,7 @@ class Chunked:
     video_offset: float = 0.0        # source picture start minus file start (A/V sync is restored at the join)
     chunk_sec: float = CHUNK_SEC
     source_id: dict = field(default_factory=dict)       # size/mtime of the source: a changed file restarts
+    max_bytes: int | None = None     # stop early once the finished chunks say the picture alone will be this big
 
 
 def chunk_dir(work: Path) -> Path:
@@ -121,6 +122,21 @@ def prepare(spec: Chunked, work: Path) -> tuple[int, bool]:
     return n, False
 
 
+MIN_CHUNKS_TO_JUDGE = 2
+
+
+def projected_bytes(d: Path, spec: Chunked) -> int | None:
+    """The whole picture's size, extrapolated from the finished chunks (the newest may still be growing)."""
+    done = chunk_files(d)[:-1]
+    if len(done) < MIN_CHUNKS_TO_JUDGE or not spec.duration:
+        return None
+    try:
+        got = sum(p.stat().st_size for p in done)
+    except OSError:
+        return None
+    return int(got / (len(done) * spec.chunk_sec) * spec.duration)
+
+
 def encode_cmd(ffmpeg: str, spec: Chunked, work: Path, first: int) -> list[str]:
     start = first * spec.chunk_sec
     cmd = [ffmpeg, "-hide_banner", "-nostdin", "-y"]
@@ -162,24 +178,44 @@ def run(ctx, spec: Chunked, tail: deque) -> int:
     jid = ctx.job["id"]
 
     last = [-1]
+    grew: list[int] = []
 
     def note(done: int) -> None:
         if done != last[0]:
             last[0] = done
             runner._update(jid, resume={"chunks_done": done, "chunks_total": total, "seconds_done": done * spec.chunk_sec})
+            if spec.max_bytes and not grew:  # already-efficient source: don't spend hours making it bigger
+                proj = projected_bytes(chunk_dir(ctx.work), spec)
+                if proj is not None and proj >= spec.max_bytes:
+                    grew.append(proj)
+                    from .jobs import kill_tree
+                    run_ = runner._running.get(jid)
+                    if run_ is not None and run_.proc is not None:
+                        kill_tree(run_.proc)
+
+    def check_grew() -> None:
+        if grew:
+            from .analysis.summary import gb
+            from .jobs import JobError
+            raise JobError(f"Stopped early: at this quality the new picture alone would be about {gb(grew[0])}, "
+                           f"no smaller than the {gb(spec.max_bytes)} original. The original was not touched.",
+                           discard_work=True)
 
     note(first)
     if not complete:
+        check_grew()  # chunks kept from an earlier run may already say so
         ctx.set_stage(f"encoding (resumed at chunk {first + 1} of {total})" if first else "encoding")
         start = first * spec.chunk_sec
         rc = runner._run_ffmpeg(ctx, encode_cmd(ffmpeg, spec, ctx.work, first), tail, duration=spec.duration,
                                 t_offset=start, span=ENCODE_SPAN,
                                 on_progress=lambda t: note(min(total or 0, int((start + t) // spec.chunk_sec))) if total else None)
+        check_grew()
         if rc != 0:
             return rc
         d = chunk_dir(ctx.work)
         write_manifest(d, {**read_manifest(d), "complete": True})
         note(len(chunk_files(d)))
+        check_grew()  # a fast encode can finish between progress updates
     if ctx.cancelled.is_set():
         return -1
     ctx.set_stage("joining chunks")
