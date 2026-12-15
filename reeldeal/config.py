@@ -35,6 +35,8 @@ DEFAULT_SETTINGS = {
              "cpu_lanes": 1, "max_attempts": 3, "keep_resume_days": 7},
     # Optional (2.10): with a token, ReelDeal asks Plex to rescan a folder right after a swap.
     "plex": {"url": "http://127.0.0.1:32400", "token": ""},
+    # 4.1: GPU power profile while GPU encodes run (off = never touch the card's limit; see power.py)
+    "power": {"profile": "off"},
 }
 
 

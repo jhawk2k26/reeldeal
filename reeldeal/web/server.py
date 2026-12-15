@@ -18,7 +18,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from .. import __version__, config, db, footage, jobs, plex, scanner, sources, tools
+from .. import __version__, config, db, footage, jobs, plex, power, scanner, sources, tools
 from ..analysis.devices import PLAYERS, TV_CAPS, validate_setups
 
 STATIC = Path(__file__).parent / "static"
@@ -197,12 +197,17 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             c.close()
         sc.rescan_one(undo["original"])  # its modified time changed back: keep the library row in step
     runner.listeners.append(after_footage_shrink)
+    pm = power.PowerManager(settings, data_dir)  # 4.1: GPU power profile while GPU-lane jobs run
+    runner.listeners.append(pm.on_job)
+    if pm.pending():  # crashed last time with our limit still set: put the old one back
+        threading.Thread(target=pm.recover, name="reeldeal-power-recover", daemon=True).start()
     runner.start()
 
     @asynccontextmanager
     async def lifespan(_app):
         yield
         runner.stop()  # kill any ffmpeg we started; its job ends as failed "app closed"
+        pm.shutdown()  # put back the GPU power limit from before ReelDeal changed it
 
     app = FastAPI(title="ReelDeal", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
@@ -216,6 +221,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     from . import encode_api
     encode_api.register(app, settings, conn, data_dir)
+    from . import power_api
+    power_api.register(app, pm)  # 4.1: /api/power
     from . import cleanup_api
     cleanup_api.register(app, settings, conn, runner)  # delete quarantined originals / duplicate copies  # 0.3.0: /api/encoders, /api/estimate
 
@@ -601,4 +608,5 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     app.state.scanner = sc
     app.state.settings = settings
     app.state.jobs = runner
+    app.state.power = pm
     return app

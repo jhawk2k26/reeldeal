@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from . import db
+from . import db, power
 from .tools import _NO_WINDOW
 
 IS_WIN = sys.platform == "win32"
@@ -800,6 +800,7 @@ class JobRunner:
                 return -1
             proc = subprocess.Popen(cmd, **kw)
             self._running[ctx.job["id"]].proc = proc
+        power.tune_child(proc, ctx.job.get("lane"))  # 4.1: CPU-lane encodes: below-normal priority, P-cores
 
         def drain_stderr():
             for line in proc.stderr:

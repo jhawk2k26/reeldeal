@@ -3,6 +3,7 @@
 // file names are user-controlled text.
 
 import * as cleanup from "./cleanup.js";
+import * as power from "./power.js";
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $("#view");
@@ -790,6 +791,7 @@ async function viewSettings() {
           ${px.has_token ? `<button class="btn" type="button" data-action="plexcheck">Check</button><button class="btn danger" type="button" data-action="plexclear">Remove</button>` : ""}
         </form>
         <div id="plexres" class="small section"></div></div>
+      <div class="glass card"><h2>Graphics card power</h2><div id="powercard"><p class="dim small">Checking the graphics card...</p></div></div>
       <div class="glass card"><h2>About</h2>${kv([
         ["ReelDeal", esc(`version ${$("#ver").dataset.v || "?"}`), null],
         ["Analyzer (ffprobe)", esc((s.tools && s.tools.version) || "not found - run tools\\setup\\get-ffmpeg.ps1"), null],
@@ -1254,8 +1256,9 @@ async function softRefresh() {
 }
 // ------------------------------------------------------------------ router
 const ROUTES = { "": viewDashboard, library: viewLibrary, scan: viewScan, queue: viewQueue, settings: viewSettings, cleanup: cleanup.view };
-const AFTER = { library: bindLibrary, cleanup: cleanup.bind };
+const AFTER = { library: bindLibrary, cleanup: cleanup.bind, settings: power.bind };
 cleanup.setup({ api, esc, ask, toast, fmtSize, ago, resBadges, chip, openFile });
+power.setup({ api, esc, toast });
 
 async function route() {
   const seq = ++renderSeq;
