@@ -211,7 +211,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             c.close()
 
     from . import encode_api
-    encode_api.register(app, settings, conn, data_dir)  # 0.3.0: /api/encoders, /api/estimate
+    encode_api.register(app, settings, conn, data_dir)
+    from . import cleanup_api
+    cleanup_api.register(app, settings, conn, runner)  # delete quarantined originals / duplicate copies  # 0.3.0: /api/encoders, /api/estimate
 
     # Phone access over Tailscale (`tailscale serve --bg 8795`): tailnet-only HTTPS, proxied from this PC.
     tailnet_hosts = {h for h in [tailnet_name(), *((settings.data.get("web") or {}).get("tailnet_hosts") or [])] if h}
@@ -479,6 +481,11 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.post("/api/jobs/bulk")
     def create_jobs_bulk(body: dict):
         return job_call(runner.submit_bulk, str(body.get("tag") or ""), str(body.get("action") or ""), body.get("params"))
+
+    @app.post("/api/jobs/clear")
+    def clear_jobs():
+        """Forget failed, skipped, cancelled and undone jobs (done jobs keep their Undo)."""
+        return {"cleared": job_call(runner.clear_history)}
 
     @app.get("/api/jobs/{job_id}")
     def get_job(job_id: int):

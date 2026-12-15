@@ -34,9 +34,27 @@ def test_expected_sizes():
     assert work == share == 20 * GiB + 640_000 * 7200 // 8  # + a 640k DD track for 2 hours (~550 MB)
     assert expected_sizes("test-clip", f) == (int(20e6 * 60 / 8),) * 2
     assert expected_sizes("sample", f)[1] == 0  # samples never land on the share
-    assert expected_sizes("shrink", f) == (11 * GiB, 11 * GiB)  # the pessimistic end of the ballpark
+    # work folder: chunks + the joined file (2x the pessimistic end); share: only a smaller file ever lands there
+    assert expected_sizes("shrink", f) == (22 * GiB, 11 * GiB)
     f["analysis"]["estimate"]["est_size_high"] = 30 * GiB
-    assert expected_sizes("shrink", f) == (20 * GiB, 20 * GiB)  # never more than the original
+    assert expected_sizes("shrink", f) == (60 * GiB, 20 * GiB)  # an encode that grows still needs its room
+
+
+def test_refuses_a_shrink_the_estimate_says_grows(monkeypatch):
+    import reeldeal.analysis.estimate as est
+    from reeldeal.safety import check_worth_shrinking
+    f = {"size": 2 * GiB, "media": {"duration": 7200.0}}
+    monkeypatch.setattr(est, "estimate_for", lambda *a, **k: {"est_bytes": 3 * GiB})
+    with pytest.raises(JobError) as e:
+        check_worth_shrinking(f, {})
+    assert e.value.status == 409 and "won't save anything" in str(e.value)
+    check_worth_shrinking(f, {"override": True})  # override: your call
+    check_worth_shrinking(f, {"cq": 30})  # a hand-picked CQ
+    check_worth_shrinking(f, {}, [{"passed": 1, "preset": "excellent", "projected_size": 1 * GiB}])  # a sample says yes
+    with pytest.raises(JobError):
+        check_worth_shrinking(f, {}, [{"passed": 1, "preset": "good", "projected_size": 1 * GiB}])  # other preset
+    monkeypatch.setattr(est, "estimate_for", lambda *a, **k: {"est_bytes": 1 * GiB})
+    check_worth_shrinking(f, {})
 
 
 @pytest.mark.parametrize("status,words", [("broken", "broken"), ("incomplete", "still downloading"), ("unreadable", "Rescan")])

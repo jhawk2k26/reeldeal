@@ -280,3 +280,26 @@ tr.item:focus td, tr.group:focus td { background: rgba(45, 212, 191, 0.08); outl
 .warntext { color: #fde68a; }
 .estwarn { margin: 6px 0 4px; padding: 6px 10px; border-radius: 10px; border: 1px solid rgba(251, 191, 36, 0.4); background: rgba(251, 191, 36, 0.08); }
 .estwarn .warntext + .warntext { margin-top: 3px; }
+
+/* ---------- clean up page */
+.cu-table td:first-child, .cu-table th:first-child { width: 28px; }
+.cu-table th { position: static; }
+.cu-table input[type=checkbox] { accent-color: var(--red); width: 15px; height: 15px; cursor: pointer; }
+.cu-table input[type=checkbox]:disabled { cursor: not-allowed; }
+.cu-group { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-top: 10px; background: rgba(255, 255, 255, 0.025); }
+.cu-gtitle { font-weight: 650; margin-bottom: 6px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.cu-file { display: grid; grid-template-columns: 80px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 7px 0; border-top: 1px solid rgba(255, 255, 255, 0.05); }
+.cu-file .chip { margin-left: 4px; }
+.cu-size { font-weight: 650; text-align: right; white-space: nowrap; }
+.cu-meta { min-width: 0; }
+.cu-meta .t-path { display: block; max-width: 100%; }
+.cu-missing .cu-size, .cu-missing .cu-meta .t-path { text-decoration: line-through; color: var(--dim); }
+.cu-warn { border: 1px solid rgba(248, 113, 113, 0.45); background: rgba(248, 113, 113, 0.10); color: #fecaca; border-radius: 10px; padding: 10px 12px; margin: 10px 0; font-weight: 600; }
+.cu-list { list-style: none; margin: 8px 0 0; padding: 0; max-height: 220px; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
+.cu-list li { display: flex; gap: 12px; justify-content: space-between; padding: 6px 10px; border-bottom: 1px solid rgba(255, 255, 255, 0.05); font-size: 12.5px; }
+.cu-list li span:first-child { overflow-wrap: anywhere; min-width: 0; }
+.cu-list li:last-child { border-bottom: 0; }
+.cu-total { display: flex; justify-content: space-between; padding: 6px 10px; font-weight: 700; }
+.cu-type { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; font-weight: 600; }
+.cu-type input { font-family: var(--mono); letter-spacing: 1px; }
+@media (max-width: 640px) { .cu-file { grid-template-columns: 1fr; } .cu-size { text-align: left; } }

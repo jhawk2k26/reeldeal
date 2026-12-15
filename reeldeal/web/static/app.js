@@ -2,6 +2,8 @@
 // Everything that comes from the server is escaped before it touches innerHTML:
 // file names are user-controlled text.
 
+import * as cleanup from "./cleanup.js";
+
 const $ = (sel, el = document) => el.querySelector(sel);
 const view = $("#view");
 
@@ -1122,7 +1124,11 @@ function lanesHtml() {
     return `<div class="lane"><b>${esc(LANE_LABEL[k] || k)}</b> <span class="muted small">${l.busy}${l.limit ? ` of ${l.limit}` : ""} busy${waiting ? ` \u00B7 ${waiting} waiting` : ""}${left.length ? ` \u00B7 current one done in ${esc(fmtEta(Math.max(...left)))}` : ""}</span></div>`;
   }).join("")}</div>`;
 }
-const canRetry = (j) => ["failed", "cancelled"].includes(j.state);
+// A refusal (nothing to do, video gone...) ended before ffmpeg ran: no file was touched, so it's "Skipped", not red.
+const isRefused = (j) => j.state === "failed" && !!(j.result && j.result.refused);
+const canRetry = (j) => ["failed", "cancelled"].includes(j.state) && !isRefused(j);
+// What "Clear history" removes: never done jobs (they hold Undo) and never one with a swap journal.
+const canClear = (j) => ["failed", "cancelled", "undone"].includes(j.state) && !j.journal;
 
 function answersHtml(j) {
   const r = j.result || {};
@@ -1138,7 +1144,8 @@ function answersHtml(j) {
 }
 
 function recentJobHtml(j) {
-  const st = JOB_STATE[j.state] || { cls: "muted", label: j.state };
+  const refused = isRefused(j);
+  const st = refused ? { cls: "muted", label: "Skipped" } : JOB_STATE[j.state] || { cls: "muted", label: j.state };
   const took = j.started && j.finished ? fmtEta(j.finished - j.started) : "";
   const res = j.state === "done" ? jobResult(j) : "";
   const canUndo = j.state === "done" && j.undo && ["free-fix", "add-dd", "shrink"].includes(j.action);
@@ -1147,17 +1154,18 @@ function recentJobHtml(j) {
     <div>${canUndo ? `<button class="btn small" data-undo="${j.id}">Undo</button>` : ""}${canRetry(j)
       ? `<button class="btn small${j.resume && j.resume.chunks_done ? " primary" : ""}" data-retry="${j.id}">${j.resume && j.resume.chunks_done
         ? `Resume from chunk ${j.resume.chunks_done + 1} of ${j.resume.chunks_total}` : "Retry"}</button>` : ""}</div>
-    ${j.error ? `<div class="err">${esc(j.error)}</div>` : ""}
+    ${j.error ? `<div class="${refused ? "dim small" : "err"}">${esc(j.error)}</div>` : ""}
     ${j.state === "done" && j.action === "test-clip" ? answersHtml(j) : ""}</div>`;
 }
 
 function queueBodyHtml() {
   const a = JOBS.active || [], r = JOBS.recent || [];
-  const failed = r.filter(canRetry).length;
+  const failed = r.filter(canRetry).length, clearable = r.filter(canClear).length;
   return `<div class="glass card"><h2>Working now</h2><div id="lanes">${lanesHtml()}</div><div class="joblist">${a.length ? a.map(activeJobHtml).join("")
     : `<div class="muted">Nothing running. Start a fix from a video's details, or from the dashboard.</div>`}</div></div>
     <div class="glass card section"><div class="row"><h2 style="margin:0">History</h2><span class="spacer"></span>
       ${failed > 1 ? `<button class="btn small" data-retryall>Retry all ${failed}</button>` : ""}
+      ${clearable ? `<button class="btn small" data-clearhist>Clear history</button>` : ""}
       ${r.some((j) => j.action === "test-clip" && j.state === "done") ? `<button class="btn small" data-action="delclips">Delete test clips</button>` : ""}</div>
       <div class="joblist">${r.length ? r.map(recentJobHtml).join("") : `<div class="muted">Nothing yet.</div>`}</div>
       <div class="dim small section">Originals are kept in ${term("quarantine", "quarantine")} on the same drive. ReelDeal never deletes them; you do, when you're happy.</div></div>`;
@@ -1193,7 +1201,7 @@ function onJobs(next) {
     anyFinished = true;
     LIB = null; // a finished job changes that file's verdict
     const name = ACTION[fin.action]?.verb || fin.action;
-    toast(`${name} ${fin.state === "done" ? "finished" : fin.state}: ${fin.title || ""}${fin.error ? ` - ${fin.error}` : ""}`, 7000);
+    toast(`${name} ${fin.state === "done" ? "finished" : isRefused(fin) ? "skipped" : fin.state}: ${fin.title || ""}${fin.error ? ` - ${fin.error}` : ""}`, 7000);
     if (drawerId && String(drawerId) === String(fin.file_id)) openFile(drawerId);
   }
   if (anyFinished) softRefresh();
@@ -1231,8 +1239,9 @@ async function softRefresh() {
   } else if (path === "") route();
 }
 // ------------------------------------------------------------------ router
-const ROUTES = { "": viewDashboard, library: viewLibrary, scan: viewScan, queue: viewQueue, settings: viewSettings };
-const AFTER = { library: bindLibrary };
+const ROUTES = { "": viewDashboard, library: viewLibrary, scan: viewScan, queue: viewQueue, settings: viewSettings, cleanup: cleanup.view };
+const AFTER = { library: bindLibrary, cleanup: cleanup.bind };
+cleanup.setup({ api, esc, ask, toast, fmtSize, ago, resBadges, chip, openFile });
 
 async function route() {
   const seq = ++renderSeq;
@@ -1266,7 +1275,7 @@ document.addEventListener("click", async (e) => {
   }
   const m = e.target.closest("[data-modal]");
   if (m) return closeModal(m.dataset.modal === "yes");
-  const jb = e.target.closest("[data-job],[data-bulk],[data-cancel],[data-undo],[data-answer],[data-retry],[data-retryall]");
+  const jb = e.target.closest("[data-job],[data-bulk],[data-cancel],[data-undo],[data-answer],[data-retry],[data-retryall],[data-clearhist]");
   if (jb) { e.preventDefault(); e.stopPropagation(); return jobClick(jb); }
   const el = e.target.closest("[data-action],[data-open],[data-go],[data-show],[data-tag],[data-kind],[data-add],[data-remove],[data-tvdel]");
   if (!el) return;
@@ -1379,6 +1388,20 @@ async function jobClick(el) {
       toast(ok ? `Queued ${ok} again.${last ? ` Some didn't: ${last}` : ""}` : last || "Nothing to retry.");
       refreshJobs();
       el.disabled = false;
+    });
+  }
+  if (el.dataset.clearhist !== undefined) {
+    const n = (JOBS.recent || []).filter(canClear).length;
+    if (!n) return;
+    if (!(await ask(`<h2>Clear history?</h2><p>Removes ${esc(fmtNum(n))} failed, skipped, cancelled and undone job${n === 1 ? "" : "s"} from the list.
+      Finished fixes keep their Undo.</p>`, "Clear them"))) return;
+    el.disabled = true;
+    return once("clearhist", async () => {
+      try {
+        const r = await api("/api/jobs/clear", { method: "POST", body: {} });
+        toast(`Cleared ${fmtNum(r.cleared)} job${r.cleared === 1 ? "" : "s"}.`);
+        await refreshJobs();
+      } catch (err) { toast(err.message); el.disabled = false; }
     });
   }
   if (el.dataset.cancel) {

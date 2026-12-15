@@ -229,7 +229,8 @@ def build_shrink(ctx: Ctx) -> Plan:
     strip = ["-bsf:v", "dovi_rpu=strip=1"] if dv else []
     spec = Chunked(src=src, v_index=v_index, video_args=vargs, out=out, duration=float(media.get("duration") or 0),
                    mux_maps=maps, mux_args=mux, vf=vf, bsf=strip, video_offset=_video_offset(ctx.file, v_index),
-                   source_id={"size": ctx.file.get("size"), "mtime": ctx.file.get("mtime")})
+                   source_id={"size": ctx.file.get("size"), "mtime": ctx.file.get("mtime")},
+                   max_bytes=None if params.get("override") else (int(ctx.file.get("size") or 0) or None))
     expect = Expect(audio_count=sp.audio_count, default_audio=sp.default_audio, video_codec=enc.codec, hdr10=hdr10,
                     no_dolby_vision=bool(dv), smaller_than=int(ctx.file.get("size") or 0) or None,
                     width=width, height=height)

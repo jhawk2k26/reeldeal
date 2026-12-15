@@ -60,8 +60,10 @@ def expected_sizes(action: str, file: dict, params: dict | None = None) -> tuple
             old = ((file.get("analysis") or {}).get("estimate") or {})
             out = old.get("est_size_high") or old.get("est_size") or size
         out = int(out)
-        out = min(out, size) if size else out
-        return out, out
+        # Work folder: the chunked encode keeps every chunk AND the joined file until the job ends, so it needs
+        # about twice the output (and the output can come out bigger than the original, so no cap here).
+        # The share only ever gets a file that passed verify, which refuses anything not smaller.
+        return 2 * out, (min(out, size) if size else out)
     return size, size
 
 
@@ -106,6 +108,32 @@ def estimate_seconds(action: str, file: dict, params: dict | None = None, factor
         speed = SHRINK_SPEED_4K if is_4k else SHRINK_SPEED_HD
         return int(max(dur / speed, size / SHARE_MBPS) + out / SHARE_MBPS + VERIFY_SECONDS)
     return 0
+
+
+def check_worth_shrinking(file: dict, params: dict | None = None, samples: list[dict] | None = None,
+                          factors=None) -> None:
+    """Refuse a shrink that ReelDeal's own estimate says comes out no smaller (unless params say override).
+    Uses passing samples when there are any, so a sample that found real savings wins over the ballpark."""
+    p = params or {}
+    if p.get("override") or p.get("cq") is not None:  # your call (a hand-picked CQ isn't what the estimate models)
+        return
+    size = int(file.get("size") or 0)
+    try:
+        from .analysis.estimate import estimate_for
+        from .encoders import options_for
+        opts = options_for(file, params)
+        if any(s.get("passed") and s.get("preset") == opts.preset and 0 < (s.get("projected_size") or 0) < size
+               for s in samples or []):
+            return  # a real sample at this quality found savings: it beats any ballpark
+        est = estimate_for(file, opts, factors, samples)
+    except JobError:
+        raise
+    except Exception:
+        return  # no estimate: let it run; the encode bails out early if it grows (chunked.py)
+    out = (est or {}).get("est_bytes")
+    if size and out and out >= size:
+        raise JobError(f"Shrinking won't save anything: the estimate is about {gb(out)} for a {gb(size)} file "
+                       "(it's already efficient). Run a sample to check, or override for this file.", 409)
 
 
 def check_status(file: dict) -> None:

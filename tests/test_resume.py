@@ -265,6 +265,7 @@ def test_failed_chunked_job_keeps_its_chunks_for_retry(tmp_path):
         assert failed["state"] == "failed" and failed["resume"]["chunks_done"] == 5
         d = r.work_root() / f"job-{j['id']}" / "chunks"
         assert len(chunk_files(d)) == 5 and read_manifest(d)["complete"]
+        assert not (d.parent / "out.mkv").exists()  # the joined file isn't kept; the retry redoes it from the chunks
         r.retry(j["id"])
         wait_for(lambda: r.get(j["id"])["state"] in ("done", "failed"), 60)
         assert r.get(j["id"])["state"] == "done", r.get(j["id"])["error"]
@@ -371,3 +372,79 @@ def test_shrink_time_follows_the_encoder(lib):
     cpu_slow = estimate_seconds("shrink", f, {"codec": "av1", "hardware": "cpu", "speed": "slow"})
     assert cpu_slow > gpu > 0
     assert expected_sizes("shrink", f, {"preset": "compact"})[1] < expected_sizes("shrink", f, {"preset": "archive"})[1]
+
+
+def test_recover_waits_for_an_unreachable_drive(tmp_path, monkeypatch):
+    conn = db.connect(tmp_path / "t.db")
+    jid = db.job_create(conn, None, "free-fix", {})
+    gone = tmp_path / "nas" / "Movies"
+    j = {"original": str(gone / "Movie.mkv"), "quarantine": str(tmp_path / "nas" / "q" / "Movie.mkv"),
+         "tmp": str(gone / "Movie.reeldeal-tmp.mkv"), "new_size": 3000, "new_sha256": "x",
+         "original_fingerprint": {"size": 5000, "edges_sha256": "?"}, "time": 1.0}
+    db.job_update(conn, jid, state="swapping", journal=j)
+    r = JobRunner(tmp_path / "t.db", Settings(tmp_path), tmp_path)
+    r.recover()  # the share is offline: touch nothing, don't call it failed
+    got = db.job_get(conn, jid)
+    assert got["state"] == "swapping" and got["stage"] == "waiting for the drive" and got["journal"]
+
+    import reeldeal.swap as swap
+    gone.mkdir(parents=True)
+    monkeypatch.setattr(swap, "reconcile", lambda journal: (_ for _ in ()).throw(OSError("network name gone")))
+    r._retry_swaps()  # a flaky share mid-reconcile must not crash start-up either
+    assert db.job_get(conn, jid)["state"] == "swapping"
+
+    monkeypatch.undo()
+    original = gone / "Movie.mkv"
+    original.write_bytes(b"O" * 5000)
+    db.job_update(conn, jid, journal={**j, "original_fingerprint": fingerprint(original)})
+    r._retry_swaps()  # drive is back and the original never moved: run the job again
+    assert db.job_get(conn, jid)["state"] == "queued"
+
+
+@needs_ffmpeg
+def test_chunked_shrink_stops_early_when_it_grows(tmp_path):
+    src = make_clip(tmp_path / "src.mkv")
+    r = JobRunner(tmp_path / "t.db", Settings(tmp_path), tmp_path)
+    r.preflight = lambda *a, **k: {}
+
+    def build(ctx):
+        spec = Chunked(src=str(src), v_index=0, video_args=["-c:v", "libx264", "-preset", "ultrafast", "-crf", "30"],
+                       out=ctx.work / "out.mkv", duration=13.0, mux_maps=["-map", "1:a"], chunk_sec=3.0,
+                       source_id={"size": 1}, max_bytes=1)  # any picture is "bigger than the original"
+        return Plan(cmd=[], duration=13.0, chunked=spec, finish=lambda c: {"result": {}})
+    r.builders["shrink"] = build
+    r.start()
+    try:
+        j = r.submit(None, "shrink")
+        wait_for(lambda: r.get(j["id"])["state"] in ("done", "failed"), 60)
+        got = r.get(j["id"])
+        assert got["state"] == "failed" and "Stopped early" in got["error"]
+        assert got["resume"] is None and not (r.work_root() / f"job-{j['id']}").exists()  # nothing kept
+    finally:
+        r.stop()
+
+
+@needs_ffmpeg
+def test_failed_verify_keeps_no_chunks(tmp_path):
+    src = make_clip(tmp_path / "src.mkv")
+    r = JobRunner(tmp_path / "t.db", Settings(tmp_path), tmp_path)
+    r.preflight = lambda *a, **k: {}
+
+    def refuse(c):
+        raise JobError("Verify failed, the original was not touched: the shrunk file isn't smaller.", discard_work=True)
+
+    def build(ctx):
+        spec = Chunked(src=str(src), v_index=0, video_args=["-c:v", "libx264", "-preset", "ultrafast", "-crf", "30"],
+                       out=ctx.work / "out.mkv", duration=13.0, mux_maps=["-map", "1:a"], chunk_sec=3.0,
+                       source_id={"size": 1})
+        return Plan(cmd=[], duration=13.0, chunked=spec, finish=refuse)
+    r.builders["shrink"] = build
+    r.start()
+    try:
+        j = r.submit(None, "shrink")
+        wait_for(lambda: r.get(j["id"])["state"] in ("done", "failed"), 60)
+        got = r.get(j["id"])
+        assert got["state"] == "failed" and got["resume"] is None
+        assert not (r.work_root() / f"job-{j['id']}").exists()
+    finally:
+        r.stop()

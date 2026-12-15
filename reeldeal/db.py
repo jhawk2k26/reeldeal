@@ -166,6 +166,14 @@ def delete_root(conn: sqlite3.Connection, root: str) -> int:
     return cur.rowcount
 
 
+def delete_file(conn: sqlite3.Connection, file_id: int) -> int:
+    """Forget one file (the clean-up page deleted it from disk)."""
+    with _write_lock:
+        cur = conn.execute("DELETE FROM files WHERE id = ?", (file_id,))
+        conn.commit()
+    return cur.rowcount
+
+
 def scan_started(conn: sqlite3.Connection, roots: list[str]) -> int:
     with _write_lock:
         cur = conn.execute("INSERT INTO scans (started, roots) VALUES (?, ?)", (time.time(), json.dumps(roots)))
