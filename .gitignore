@@ -11,6 +11,8 @@ venv/
 # downloaded tools + caches (FFmpeg is fetched by tools/setup/get-ffmpeg.ps1)
 .cache/
 tools/ffmpeg/
+tools/python/
+tools/uv/
 
 # build output
 dist/

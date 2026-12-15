@@ -26,6 +26,10 @@ them, or tap them.
 
 ## Install
 
+**Friends and family:** download the release zip and follow [INSTALL.md](INSTALL.md) (no Python or admin needed).
+
+From a git checkout (developers):
+
 ```powershell
 git clone https://github.com/jhawk2k26/reeldeal.git
 cd reeldeal

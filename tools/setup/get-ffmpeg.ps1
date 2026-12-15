@@ -6,9 +6,11 @@
 [CmdletBinding()]
 param(
     [string]$Version = '9.1',
-    [string]$Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+    [string]$Root = ''
 )
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell 5.1 leaves $PSScriptRoot empty in param defaults, so resolve here.
+if (-not $Root) { $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path }
 $ProgressPreference = 'SilentlyContinue'
 
 $asset = "ffmpeg-$Version-full_build.zip"

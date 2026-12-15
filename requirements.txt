@@ -1,3 +1,5 @@
 fastapi>=0.115
 uvicorn>=0.32
 guessit>=3.8
+pystray>=0.19  # tray icon (python -m reeldeal.tray)
+Pillow>=10    # tray icon image
