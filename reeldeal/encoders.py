@@ -125,7 +125,7 @@ class Options:
 
     def encoder(self, lane: str | None = None) -> Encoder:
         """The encoder for this job; hybrid needs to know which lane it got (defaults to the GPU)."""
-        hw = self.hardware if self.hardware != "hybrid" else (lane if lane in ("gpu", "cpu") else "gpu")
+        hw = self.hardware if self.hardware != "hybrid" else (kind if (kind := (lane or "").rsplit(":", 1)[-1]) in ("gpu", "cpu") else "gpu")
         return ENCODERS[ENCODER_FOR[(self.codec, hw)]]
 
 

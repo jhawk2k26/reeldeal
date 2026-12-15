@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from . import db
+from . import db, remote
 from .tools import _NO_WINDOW
 
 IS_WIN = sys.platform == "win32"
@@ -103,6 +103,10 @@ def kill_tree(proc: subprocess.Popen) -> None:
     """ffmpeg can have children (e.g. filters spawning helpers): take the whole tree down."""
     if proc.poll() is not None:
         return
+    if getattr(proc, "remote", None) is not None:  # remote.RemoteProc: the worker kills its own tree
+        proc.kill()
+        proc.wait(10)
+        return
     try:
         if IS_WIN:
             subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True, timeout=15,
@@ -163,6 +167,8 @@ class JobRunner:
         self.listeners: list[Callable[[int, dict], None]] = []  # called on every state change (tests, Phase 3)
         from .safety import preflight  # (safety imports JobError from here)
         self.preflight = preflight  # status, unchanged-since-scan and disk-space checks (2.2)
+        from .remote import Remotes
+        self.remotes = Remotes(settings)  # other computers that take encode work (Phase 3, remote.py)
         self._local = threading.local()  # one SQLite connection per thread (API, SSE, runner, each job)
         db.connect(db_path).close()      # make sure the jobs table exists
         self._cond = threading.Condition()
@@ -201,6 +207,8 @@ class JobRunner:
         return p
 
     def lane_limit(self, lane: str) -> int:
+        if remote.is_remote(lane):
+            return self.remotes.lane_limit(lane)
         if lane == "remux":
             v = self.cfg("remux_lanes", 2)
         elif lane == "cpu":
@@ -230,10 +238,30 @@ class JobRunner:
             got = None
         got = (got,) if isinstance(got, str) else tuple(got or ())
         got = tuple("gpu" if g == "encode" else g for g in got if g)
-        return got or (default_lane_for(job),)
+        got = got or (default_lane_for(job),)
+        if job.get("action") not in ENCODE_ACTIONS or not self.remotes.all():
+            return got
+        path = None
+        if job.get("file_id"):
+            f = db.get(self._conn, job["file_id"])
+            path = (f or {}).get("path")
+        return self.remotes.route(job, got, path, lambda kind: _encoder_id(job, kind))
+
+    def _work_roots(self) -> list[Path]:
+        """This PC's work folder, plus the ones on each source share that worker jobs use."""
+        roots = [self.work_root()]
+        for s in self.settings.data.get("sources") or []:
+            p = Path(s.get("path") or "") / remote.WORK_DIR_NAME
+            try:
+                if s.get("path") and p.is_dir():
+                    roots.append(p)
+            except OSError:
+                pass
+        return roots
 
     # ------------------------------------------------------------ lifecycle
     def start(self) -> None:
+        self.remotes.start()
         self.recover()
         self._thread = threading.Thread(target=self._loop, name="reeldeal-jobs", daemon=True)
         self._thread.start()
@@ -255,14 +283,14 @@ class JobRunner:
             for j in db.jobs_resumable(conn, time.time() - days * 86400):
                 keep.add(j["id"])
             stale = db.jobs_resumable(conn, 0)
-        root = self.work_root()
-        for d in root.glob("job-*"):  # leftovers from a crash, and resume chunks nobody came back for
-            try:
-                jid = int(d.name[4:])
-            except ValueError:
-                continue
-            if jid not in keep:
-                shutil.rmtree(d, ignore_errors=True)
+        for root in self._work_roots():
+            for d in root.glob("job-*"):  # leftovers from a crash, and resume chunks nobody came back for
+                try:
+                    jid = int(d.name[4:])
+                except ValueError:
+                    continue
+                if jid not in keep:
+                    shutil.rmtree(d, ignore_errors=True)
         for j in stale:
             if j["id"] not in keep:
                 self._update(j["id"], resume=None)
@@ -319,6 +347,7 @@ class JobRunner:
     def stop(self, timeout: float = 15) -> None:
         """App shutdown: kill running ffmpegs (their jobs end as failed 'app closed'), stop the loop."""
         self._stop.set()
+        self.remotes.stop()
         with self._cond:
             running = list(self._running.values())
             for r in running:
@@ -490,9 +519,9 @@ class JobRunner:
                 with db._write_lock:
                     conn.executemany("DELETE FROM jobs WHERE id = ?", [(i,) for i in ids])
                     conn.commit()
-        root = self.work_root()
-        for i in ids:  # kept resume chunks: nobody can retry them now (and a reused id must start clean)
-            shutil.rmtree(root / f"job-{i}", ignore_errors=True)
+        for root in self._work_roots():
+            for i in ids:  # kept resume chunks: nobody can retry them now (and a reused id must start clean)
+                shutil.rmtree(root / f"job-{i}", ignore_errors=True)
         return len(ids)
 
     def get(self, job_id: int) -> dict | None:
@@ -586,11 +615,16 @@ class JobRunner:
         with self._session() as conn:
             active = db.jobs_active(conn)
             lanes = {ln: {"limit": self.lane_limit(ln), "busy": 0} for ln in LANE_NAMES}
+            for r in self.remotes.all():
+                for kind in ("gpu", "cpu"):
+                    if r.lane_limit(kind):
+                        lanes[f"{r.name}:{kind}"] = {"limit": r.lane_limit(kind), "busy": 0, "online": r.online,
+                                                     "label": f"{r.name} ({'GPU' if kind == 'gpu' else 'CPU'})"}
             for j in active:
                 if j["state"] != "queued" and j.get("lane") in lanes:
                     lanes[j["lane"]]["busy"] += 1
             return {"active": self._titles(active, conn), "recent": self._titles(db.jobs_recent(conn, 50), conn),
-                    "lanes": lanes, "max_attempts": self.max_attempts(),
+                    "lanes": lanes, "max_attempts": self.max_attempts(), "workers": self.remotes.status(),
                     "running": sum(1 for j in active if j["state"] != "queued"), "queued": sum(1 for j in active if j["state"] == "queued")}
 
     def wait_idle(self, timeout: float = 60) -> bool:
@@ -663,7 +697,13 @@ class JobRunner:
                           progress=(job.get("progress") or 0.0) if job.get("resume") else 0.0)
             job = db.job_get(self._conn, job["id"])
             file = db.get(self._conn, job["file_id"]) if job.get("file_id") else None
-            ctx = Ctx(job=job, file=file, work=self.work_root() / f"job-{job['id']}", settings=self.settings, runner=self)
+            root = self.work_root()
+            if remote.is_remote(lane):  # the worker and this PC must both reach it: the video's own share
+                try:
+                    root = remote.work_root_for(file) or root
+                except OSError:
+                    pass  # the run fails cleanly below (the worker can't see a local folder)
+            ctx = Ctx(job=job, file=file, work=root / f"job-{job['id']}", settings=self.settings, runner=self)
             t = threading.Thread(target=self._execute, args=(ctx,), name=f"reeldeal-job-{job['id']}", daemon=True)
             self._running[job["id"]] = _Running(ctx=ctx, thread=t)
             t.start()  # inside the lock: cancel()/stop() only ever see started threads
@@ -682,7 +722,7 @@ class JobRunner:
             if ctx.job.get("file_id") and ctx.file is None:
                 raise JobError("That video isn't in the library any more (removed or rescanned away).")
             # again at start: the queue may have sat for hours (drive filled up, file re-downloaded...)
-            ctx.space = self.preflight(ctx.job["action"], ctx.file, self.work_root(), ctx.job.get("params")) or {}
+            ctx.space = self.preflight(ctx.job["action"], ctx.file, ctx.work.parent, ctx.job.get("params")) or {}
             ctx.work.mkdir(parents=True, exist_ok=True)
             builder = self.builders.get(ctx.job["action"])
             if builder is None:
@@ -772,7 +812,7 @@ class JobRunner:
         with self._cond:
             if ctx.cancelled.is_set():
                 return -1, ""
-            proc = subprocess.Popen(cmd, **kw)
+            proc = self._popen(ctx, cmd, kw, timeout)
             self._running[ctx.job["id"]].proc = proc
         try:
             _, err = proc.communicate(timeout=timeout)
@@ -780,6 +820,13 @@ class JobRunner:
             kill_tree(proc)
             return -1, f"timed out after {timeout:.0f} s"
         return proc.returncode, err or ""
+
+    def _popen(self, ctx: Ctx, cmd: list[str], kw: dict, timeout: float | None = None):
+        """Start ffmpeg/ffprobe here, or on the worker that owns the job's lane (same interface either way)."""
+        lane = ctx.job.get("lane")
+        if remote.is_remote(lane):
+            return self.remotes.popen(lane, cmd, kw["cwd"], timeout)
+        return subprocess.Popen(cmd, **kw)
 
     def _run_ffmpeg(self, ctx: Ctx, cmd: list[str], tail: deque, duration: float | None = None,
                     expected_bytes: int | None = None, t_offset: float = 0.0, base: float = 0.0, span: float = 1.0,
@@ -798,7 +845,7 @@ class JobRunner:
         with self._cond:
             if ctx.cancelled.is_set():
                 return -1
-            proc = subprocess.Popen(cmd, **kw)
+            proc = self._popen(ctx, cmd, kw)
             self._running[ctx.job["id"]].proc = proc
 
         def drain_stderr():
@@ -837,6 +884,14 @@ class JobRunner:
         rc = proc.wait()
         err_t.join(5)
         return rc
+
+
+def _encoder_id(job: dict, kind: str) -> str | None:
+    try:
+        from .encoders import Options
+        return Options.parse(job.get("params")).encoder(kind).id
+    except Exception:
+        return None
 
 
 def default_lane_for(job: dict) -> str:

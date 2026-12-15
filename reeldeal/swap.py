@@ -231,11 +231,33 @@ def quarantine_path(original: Path, source_root: str, name: str) -> Path:
     return unique(quarantine_root(source_root, name) / rel)
 
 
+def same_share(a: Path, b: Path) -> bool:
+    """Both on the same network share (\\\\host\\share): a rename moves the file without copying it."""
+    from .remote import share_of
+    sa, sb = share_of(str(a)), share_of(str(b))
+    return sa is not None and sa == sb
+
+
 def stage_copy(ctx: Ctx, out_path: Path, original: Path) -> dict:
     """Step 3: put the verified output next to the original as .reeldeal-tmp, byte-checked."""
     tmp = tmp_path_for(original)
     if tmp.exists():
         tmp.unlink()  # our own leftover from a crash
+    if same_share(out_path, tmp):  # a worker job's output is already on the video's share: a rename, not a copy
+        size = out_path.stat().st_size
+        try:
+            os.replace(out_path, tmp)
+        except OSError:
+            pass  # e.g. the NAS refuses cross-folder renames: fall back to the copy below
+        else:
+            try:
+                if tmp.stat().st_size != size:
+                    raise JobError("The file moved next to the original came out the wrong size. The original was not touched.",
+                                   retryable=True)
+                return {"tmp": tmp, "sha256": sha256_file(tmp, ctx.cancelled), "size": size}
+            except BaseException:
+                tmp.unlink(missing_ok=True)
+                raise
     try:
         local_sha = copy_hashed(out_path, tmp, ctx.cancelled)
         if tmp.stat().st_size != out_path.stat().st_size:
