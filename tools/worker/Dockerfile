@@ -1,8 +1,11 @@
-# ReelDeal encode worker: python + FFmpeg 9.1 (BtbN static GPL build: NVENC, libx265, SVT-AV1, libvmaf).
+# ReelDeal encode worker: python + FFmpeg 8.1 (BtbN static GPL build: NVENC, libx265, SVT-AV1, libvmaf, dovi_rpu).
+# Why 8.1 and not 9.1 like the Windows PC: BtbN's 9.1 needs NVENC API 13.1 = NVIDIA driver 610+, and ubai runs
+# 580 (checked 2026-12-15: 9.1 refuses hevc_nvenc, 8.1 works). With a 610+ driver, pass
+#   --build-arg FFMPEG_URL=.../ffmpeg-n9.1-latest-linux64-gpl-9.1.tar.xz
 # Build from the repo root:  docker compose -f tools/worker/compose.yaml build
 FROM python:3.12-slim
 
-ARG FFMPEG_URL=https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-linux64-gpl-9.1.tar.xz
+ARG FFMPEG_URL=https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-linux64-gpl-8.1.tar.xz
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
  && curl -fsSL "$FFMPEG_URL" -o /tmp/ff.tar.xz \
  && mkdir -p /opt/ffmpeg && tar -xJf /tmp/ff.tar.xz -C /opt/ffmpeg --strip-components=1 \
