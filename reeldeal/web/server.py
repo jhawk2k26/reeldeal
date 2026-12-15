@@ -89,7 +89,8 @@ def dashboard(rows: list[dict], setups: list[dict]) -> dict:
     bulk = {"free-fix": sum(1 for r in ok if "free-fix" in (r.get("attention") or [])),
             "audio-convert": sum(1 for r in ok if "audio-convert" in (r.get("attention") or [])
                                  and "free-fix" not in (r.get("attention") or []))}
-    shrink = [r for r in ok if r.get("verdict") in ("shrink", "shrink_fix") and (r.get("savings") or 0) > 0]
+    shrink = [r for r in ok if r.get("verdict") in ("shrink", "shrink_fix") and (r.get("savings") or 0) > 0
+              and not r.get("ignored")]
 
     dupes: dict = defaultdict(list)
     for r in ok:
@@ -116,6 +117,7 @@ def dashboard(rows: list[dict], setups: list[dict]) -> dict:
         "size": sum(r.get("size") or 0 for r in vids),
         "hours": round(sum(r.get("duration") or 0 for r in ok) / 3600),
         "incomplete": sum(1 for r in rows if r.get("status") == "incomplete"),
+        "ignored": sum(1 for r in rows if r.get("ignored")),
         "footage": {"count": len(clips), "size": sum(r.get("size") or 0 for r in clips),
                     "cut_off": sum(1 for r in clips if "truncated" in (r.get("attention") or [])),
                     "savings": sum(r["savings"] for r in shrink if r.get("kind") == "footage"),
@@ -392,7 +394,18 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             rec = db.get(c, file_id)
         if not rec:
             raise HTTPException(404, "No such file")
-        return {k: rec.get(k) for k in ("id", "display_path", "size", "status", "name", "media", "analysis", "row", "error", "scanned_at")} | {"setups": setups_payload()}
+        return {k: rec.get(k) for k in ("id", "display_path", "size", "status", "name", "media", "analysis", "row", "error", "scanned_at", "ignored")} | {"setups": setups_payload()}
+
+    @app.post("/api/file/{file_id}/ignore")
+    def ignore_file(file_id: int, body: dict):
+        """Can't fix it? {ignore: true} stops it showing up as a problem; {ignore: false} undoes that.
+        Replacing the file (new size) brings it back on its own."""
+        body = body or {}
+        on = bool(body.get("ignore", True))
+        with conn() as c:
+            if not db.set_ignored(c, file_id, on, str(body.get("why") or "") or None):
+                raise HTTPException(404, "No such file")
+        return {"id": file_id, "ignored": on}
 
     @app.get("/api/file/{file_id}/raw")
     def file_raw(file_id: int):
@@ -497,6 +510,11 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.post("/api/jobs/bulk")
     def create_jobs_bulk(body: dict):
         return job_call(runner.submit_bulk, str(body.get("tag") or ""), str(body.get("action") or ""), body.get("params"))
+
+    @app.post("/api/jobs/clear-queue")
+    def clear_queue():
+        """Cancel every job that hasn't started yet."""
+        return {"cancelled": job_call(runner.cancel_queued)}
 
     @app.post("/api/jobs/clear")
     def clear_jobs():

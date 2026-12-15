@@ -466,6 +466,20 @@ class JobRunner:
         self._notify(job_id)
         return done
 
+    def cancel_queued(self) -> int:
+        """Clear the queue: cancel every job that hasn't started. Running ones keep going (they have their own Cancel)."""
+        with self._session() as conn:
+            with self._cond:
+                ids = [r["id"] for r in conn.execute("SELECT id FROM jobs WHERE state = 'queued'")
+                       if r["id"] not in self._running]
+                now = time.time()
+                for i in ids:
+                    db.job_update(conn, i, state="cancelled", finished=now, eta_sec=None)
+                self._cond.notify_all()
+        for i in ids:
+            self._notify(i)
+        return len(ids)
+
     def clear_history(self) -> int:
         """Forget failed, skipped, cancelled and undone jobs. Done jobs stay (Undo records, test-clip answers),
         active ones are never touched, and neither is a job with a swap journal (it says where the files are)."""
@@ -559,10 +573,12 @@ class JobRunner:
                 elif r.get("year"):
                     t = f"{t} ({r['year']})"
                 names[fid] = (t, path)
+        ignored = db.ignored_ids(conn, ids)
         out = []
         for j in jobs:
             j = {k: v for k, v in j.items() if k != "log_tail"}  # the full log is on GET /api/jobs/{id}
             j["title"], j["path"] = names.get(j.get("file_id"), (None, None))
+            j["file_ignored"] = j.get("file_id") in ignored  # you said it can't be fixed: don't nag about it
             out.append(j)
         return out
 

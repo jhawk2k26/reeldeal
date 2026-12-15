@@ -28,6 +28,12 @@ CREATE TABLE IF NOT EXISTS files (
     scanned_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_files_root ON files(root);
+CREATE TABLE IF NOT EXISTS ignored (   -- videos you said can't be fixed: they stop counting as problems
+    path TEXT PRIMARY KEY,             -- by path, so a rescan keeps it
+    size INTEGER NOT NULL,             -- a replaced file (new size) counts again
+    why TEXT,
+    at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS scans (
     id INTEGER PRIMARY KEY,
     started REAL NOT NULL,
@@ -188,13 +194,52 @@ def scan_finished(conn: sqlite3.Connection, scan_id: int, found: int, probed: in
         conn.commit()
 
 
+IGNORED_JOIN = "LEFT JOIN ignored i ON i.path = f.path AND i.size = f.size"
+
+
+def _mark_ignored(d: dict) -> dict:
+    """You said this one can't be fixed: it stops counting as a problem (dashboard, filters, bulk jobs).
+    What it would have been flagged for is kept in attention_hidden."""
+    d["ignored"] = True
+    d["attention_hidden"] = [t for t in d.get("attention") or [] if t != "ignored"]
+    d["attention"] = ["ignored"]
+    return d
+
+
 def rows(conn: sqlite3.Connection) -> list[dict]:
     out = []
-    for r in conn.execute("SELECT id, row FROM files WHERE row IS NOT NULL ORDER BY display_path"):
+    q = (f"SELECT f.id, f.row, i.at AS ignored_at FROM files f {IGNORED_JOIN} "
+         "WHERE f.row IS NOT NULL ORDER BY f.display_path")
+    for r in conn.execute(q):
         d = json.loads(r["row"])
         d["id"] = r["id"]
+        if r["ignored_at"] is not None:
+            _mark_ignored(d)
         out.append(d)
     return out
+
+
+def set_ignored(conn: sqlite3.Connection, file_id: int, on: bool, why: str | None = None) -> bool:
+    """Mark (or unmark) a video as can't-fix. False if there's no such file."""
+    r = conn.execute("SELECT path, size FROM files WHERE id = ?", (file_id,)).fetchone()
+    if not r:
+        return False
+    with _write_lock:
+        if on:
+            conn.execute("INSERT OR REPLACE INTO ignored (path, size, why, at) VALUES (?, ?, ?, ?)",
+                         (r["path"], r["size"], why, time.time()))
+        else:
+            conn.execute("DELETE FROM ignored WHERE path = ?", (r["path"],))
+        conn.commit()
+    return True
+
+
+def ignored_ids(conn: sqlite3.Connection, ids: list[int]) -> set[int]:
+    if not ids:
+        return set()
+    q = (f"SELECT f.id FROM files f JOIN ignored i ON i.path = f.path AND i.size = f.size "
+         f"WHERE f.id IN ({','.join('?' * len(ids))})")
+    return {r[0] for r in conn.execute(q, ids)}
 
 
 def get(conn: sqlite3.Connection, file_id: int) -> dict | None:
@@ -205,6 +250,7 @@ def get(conn: sqlite3.Connection, file_id: int) -> dict | None:
     for c in ("name", "media", "analysis", "row", "raw"):
         if d.get(c):
             d[c] = json.loads(d[c])
+    d["ignored"] = bool(ignored_ids(conn, [file_id]))
     return d
 
 

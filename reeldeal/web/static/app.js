@@ -132,6 +132,7 @@ const ATTN = {
   "plex-naming": { label: "Plex may not find these", desc: "Episodes with no season/episode number (S03E05) in the name.", cls: "warn", term: "plex-naming" },
   "filename-fib": { label: "Filename fibs", desc: "The name promises quality the file doesn't have.", cls: "info", term: "filename-fib" },
   shrinkable: { label: "Worth shrinking", desc: "Would get much smaller at Excellent quality.", cls: "info", term: "ballpark" },
+  ignored: { label: "Ignored", desc: "You marked these as can't fix. They don't count as problems.", cls: "gray", term: null },
 };
 
 const CODEC_TERM = { hevc: "hevc", h264: "h264", av1: "av1", vp9: "vp9", mpeg2video: "mpeg2" };
@@ -211,6 +212,7 @@ function rowStatusFor(r, setupId) {
   return (r.playback || {})[setupId] || "unknown";
 }
 function verdictChip(r) {
+  if (r.ignored) return chip("muted", "Ignored", "You marked this one as can't fix");
   const v = VERDICT[r.verdict] || { cls: "muted", short: r.verdict || "?" };
   const g = gain(r);
   const label = g > 0 ? `${v.short} ~${fmtSize(g)}` : v.short;
@@ -618,7 +620,7 @@ function fileHtml(d) {
   }
   if (!m || !a) {
     return `${h}<div class="verdict section"><div class="big">Couldn't read this file</div>
-      <p class="muted">${esc(d.error || "The analyzer gave up on it.")} It will be tried again on the next scan.</p></div>`;
+      <p class="muted">${esc(d.error || "The analyzer gave up on it.")} It will be tried again on the next scan.</p></div>${ignoreHtml(d)}`;
   }
   h += `<div class="headline">${esc(a.summary.headline)}</div>${a.summary.lines.map((l) => `<div class="muted">${esc(l)}</div>`).join("")}`;
   if (a.playback && a.playback.length) h += `<div class="section"><h3>On your TVs</h3>${a.playback.map(tvCard).join("")}</div>`;
@@ -632,6 +634,7 @@ function fileHtml(d) {
   }
   h += `<div class="section"><h3>What to do</h3>${verdictHtml(a.estimate)}</div>`;
   h += actionsHtml(d);
+  if (d.ignored || (d.row && (d.row.attention || []).length)) h += ignoreHtml(d);
   if (a.flags && a.flags.length) {
     h += `<div class="section"><h3>Worth knowing</h3>${a.flags.map((f) =>
       `<div class="line"><span class="lvl ${esc(f.level)}">${LEVEL_SYM[f.level] || "\u2022"}</span><span><b>${esc(f.title)}</b> - ${esc(f.text)} ${qi(f.term)}</span></div>`).join("")}</div>`;
@@ -1013,6 +1016,13 @@ function onEncChange(e) {
 }
 document.addEventListener("change", onEncChange);
 
+function ignoreHtml(d) {
+  return d.ignored
+    ? `<div class="banner small section">You marked this video as can't fix, so it no longer shows up as a problem.
+        <button class="btn small" data-ignore="${d.id}" data-on="0">Stop ignoring</button></div>`
+    : `<div class="section"><button class="btn small" data-ignore="${d.id}" data-on="1">Can't fix this - stop warning me</button>
+        <span class="dim small">Hides it from problem lists and bulk fixes. Replacing the file brings it back.</span></div>`;
+}
 function actionsHtml(d) {
   const a = d.analysis, est = a && a.estimate, m = d.media;
   if (!est || d.status !== "ok") return "";
@@ -1126,7 +1136,7 @@ function lanesHtml() {
 }
 // A refusal (nothing to do, video gone...) ended before ffmpeg ran: no file was touched, so it's "Skipped", not red.
 const isRefused = (j) => j.state === "failed" && !!(j.result && j.result.refused);
-const canRetry = (j) => ["failed", "cancelled"].includes(j.state) && !isRefused(j);
+const canRetry = (j) => ["failed", "cancelled"].includes(j.state) && !isRefused(j) && !j.file_ignored;
 // What "Clear history" removes: never done jobs (they hold Undo) and never one with a swap journal.
 const canClear = (j) => ["failed", "cancelled", "undone"].includes(j.state) && !j.journal;
 
@@ -1145,7 +1155,9 @@ function answersHtml(j) {
 
 function recentJobHtml(j) {
   const refused = isRefused(j);
-  const st = refused ? { cls: "muted", label: "Skipped" } : JOB_STATE[j.state] || { cls: "muted", label: j.state };
+  const quiet = refused || (j.file_ignored && j.state === "failed"); // a can't-fix video's failure isn't news
+  const st = refused ? { cls: "muted", label: "Skipped" } : quiet ? { cls: "muted", label: "Ignored" }
+    : JOB_STATE[j.state] || { cls: "muted", label: j.state };
   const took = j.started && j.finished ? fmtEta(j.finished - j.started) : "";
   const res = j.state === "done" ? jobResult(j) : "";
   const canUndo = j.state === "done" && j.undo && ["free-fix", "add-dd", "shrink"].includes(j.action);
@@ -1154,14 +1166,16 @@ function recentJobHtml(j) {
     <div>${canUndo ? `<button class="btn small" data-undo="${j.id}">Undo</button>` : ""}${canRetry(j)
       ? `<button class="btn small${j.resume && j.resume.chunks_done ? " primary" : ""}" data-retry="${j.id}">${j.resume && j.resume.chunks_done
         ? `Resume from chunk ${j.resume.chunks_done + 1} of ${j.resume.chunks_total}` : "Retry"}</button>` : ""}</div>
-    ${j.error ? `<div class="${refused ? "dim small" : "err"}">${esc(j.error)}</div>` : ""}
+    ${j.error ? `<div class="${quiet ? "dim small" : "err"}">${esc(j.error)}</div>` : ""}
     ${j.state === "done" && j.action === "test-clip" ? answersHtml(j) : ""}</div>`;
 }
 
 function queueBodyHtml() {
   const a = JOBS.active || [], r = JOBS.recent || [];
   const failed = r.filter(canRetry).length, clearable = r.filter(canClear).length;
-  return `<div class="glass card"><h2>Working now</h2><div id="lanes">${lanesHtml()}</div><div class="joblist">${a.length ? a.map(activeJobHtml).join("")
+  const waiting = a.filter((j) => j.state === "queued").length;
+  return `<div class="glass card"><div class="row"><h2 style="margin:0">Working now</h2><span class="spacer"></span>
+      ${waiting ? `<button class="btn small" data-clearqueue>Clear queue (${fmtNum(waiting)} waiting)</button>` : ""}</div><div id="lanes">${lanesHtml()}</div><div class="joblist">${a.length ? a.map(activeJobHtml).join("")
     : `<div class="muted">Nothing running. Start a fix from a video's details, or from the dashboard.</div>`}</div></div>
     <div class="glass card section"><div class="row"><h2 style="margin:0">History</h2><span class="spacer"></span>
       ${failed > 1 ? `<button class="btn small" data-retryall>Retry all ${failed}</button>` : ""}
@@ -1275,11 +1289,23 @@ document.addEventListener("click", async (e) => {
   }
   const m = e.target.closest("[data-modal]");
   if (m) return closeModal(m.dataset.modal === "yes");
-  const jb = e.target.closest("[data-job],[data-bulk],[data-cancel],[data-undo],[data-answer],[data-retry],[data-retryall],[data-clearhist]");
+  const jb = e.target.closest("[data-job],[data-bulk],[data-cancel],[data-undo],[data-answer],[data-retry],[data-retryall],[data-clearhist],[data-clearqueue]");
   if (jb) { e.preventDefault(); e.stopPropagation(); return jobClick(jb); }
-  const el = e.target.closest("[data-action],[data-open],[data-go],[data-show],[data-tag],[data-kind],[data-add],[data-remove],[data-tvdel]");
+  const el = e.target.closest("[data-action],[data-ignore],[data-open],[data-go],[data-show],[data-tag],[data-kind],[data-add],[data-remove],[data-tvdel]");
   if (!el) return;
   if (el.dataset.action === "close") return closeDrawer();
+  if (el.dataset.ignore) {
+    const id = el.dataset.ignore, on = el.dataset.on === "1";
+    el.disabled = true;
+    try {
+      await api(`/api/file/${encodeURIComponent(id)}/ignore`, { method: "POST", body: { ignore: on } });
+      toast(on ? "Ignored. It won't show up as a problem any more." : "Back on the problem lists.");
+      LIB = null;
+      route();
+      return openFile(Number(id));
+    } catch (err) { toast(err.message); el.disabled = false; }
+    return;
+  }
   if (el.dataset.open) return openFile(el.dataset.open);
   if (el.dataset.go) { ui.q = ""; location.hash = el.dataset.go; return; } // a dashboard card shows its whole category
   if (el.dataset.show !== undefined) {
@@ -1388,6 +1414,20 @@ async function jobClick(el) {
       toast(ok ? `Queued ${ok} again.${last ? ` Some didn't: ${last}` : ""}` : last || "Nothing to retry.");
       refreshJobs();
       el.disabled = false;
+    });
+  }
+  if (el.dataset.clearqueue !== undefined) {
+    const n = (JOBS.active || []).filter((j) => j.state === "queued").length;
+    if (!n) return;
+    if (!(await ask(`<h2>Clear the queue?</h2><p>Cancels ${esc(fmtNum(n))} job${n === 1 ? "" : "s"} that haven't started yet.
+      Nothing has been done to those videos. Jobs already running keep going; use their own Cancel button.</p>`, "Clear queue"))) return;
+    el.disabled = true;
+    return once("clearqueue", async () => {
+      try {
+        const r = await api("/api/jobs/clear-queue", { method: "POST", body: {} });
+        toast(`Cancelled ${fmtNum(r.cancelled)} waiting job${r.cancelled === 1 ? "" : "s"}.`);
+        await refreshJobs();
+      } catch (err) { toast(err.message); el.disabled = false; }
     });
   }
   if (el.dataset.clearhist !== undefined) {

@@ -107,3 +107,67 @@ def test_clear_endpoint(tmp_path):
         assert resp.status_code == 200 and resp.json() == {"cleared": 1}
         ids = [j["id"] for j in c.get("/api/jobs").json()["recent"]]
         assert done in ids and failed not in ids
+
+
+def test_clear_queue_cancels_only_waiting_jobs(tmp_path):
+    s = Settings(tmp_path)
+    r = JobRunner(tmp_path / "t.db", s, tmp_path)  # not started
+    conn = db.connect(tmp_path / "t.db", init=False)
+    try:
+        waiting = [_seed(conn, "queued"), _seed(conn, "queued", not_before=time.time() + 600)]
+        others = {_seed(conn, "running"): "running", _seed(conn, "done"): "done", _seed(conn, "failed"): "failed"}
+        assert r.cancel_queued() == 2
+        assert all(db.job_get(conn, j)["state"] == "cancelled" for j in waiting)
+        assert {j: db.job_get(conn, j)["state"] for j in others} == others
+        assert r.cancel_queued() == 0
+    finally:
+        conn.close()
+
+
+def _file(conn, path, size=10, attention=("broken",)):
+    row = {"path": path, "size": size, "status": "broken", "verdict": "broken", "kind": "movie", "attention": list(attention)}
+    with db._write_lock:
+        cur = conn.execute("INSERT INTO files (root, path, display_path, size, mtime, status, row, scanned_at) "
+                           "VALUES (?, ?, ?, ?, 0, 'broken', ?, 0)", ("P:/m", path, path, size, json.dumps(row)))
+        conn.commit()
+    return cur.lastrowid
+
+
+def test_ignore_a_file_that_cant_be_fixed(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "settings.json").write_text(json.dumps({"scan": {"min_size_mb": 0}, "setups": EXAMPLE_SETUPS}), encoding="utf-8")
+    app = create_app(data)
+    with TestClient(app, base_url="http://127.0.0.1:8795") as c:
+        conn = db.connect(data / "library.db", init=False)
+        try:
+            fid = _file(conn, "P:/m/Goonies 1985.mkv")
+            job = db.job_create(conn, fid, "free-fix", None)
+            db.job_update(conn, job, state="failed", error="broken file")
+            dash = c.get("/api/dashboard").json()
+            assert "broken" in {a["tag"] for a in dash["attention"]} and dash["ignored"] == 0
+
+            assert c.post(f"/api/file/{fid}/ignore", json={}).status_code == 403  # the header guard
+            assert c.post(f"/api/file/{fid}/ignore", json={"ignore": True}, headers=H).json() == {"id": fid, "ignored": True}
+            dash = c.get("/api/dashboard").json()
+            assert "broken" not in {a["tag"] for a in dash["attention"]} and dash["ignored"] == 1
+            row = c.get("/api/library").json()["rows"][0]
+            assert row["ignored"] and row["attention"] == ["ignored"] and row["attention_hidden"] == ["broken"]
+            assert c.get(f"/api/file/{fid}").json()["ignored"] is True
+            j = next(x for x in c.get("/api/jobs").json()["recent"] if x["id"] == job)
+            assert j["file_ignored"] is True
+
+            with db._write_lock:  # replaced with a new download: it counts again on its own
+                conn.execute("UPDATE files SET size = 11 WHERE id = ?", (fid,))
+                conn.commit()
+            assert c.get("/api/library").json()["rows"][0]["attention"] == ["broken"]
+            with db._write_lock:
+                conn.execute("UPDATE files SET size = 10 WHERE id = ?", (fid,))
+                conn.commit()
+            assert c.post(f"/api/file/{fid}/ignore", json={"ignore": False}, headers=H).json()["ignored"] is False
+            assert c.get("/api/library").json()["rows"][0]["attention"] == ["broken"]
+            assert c.post("/api/file/99999/ignore", json={}, headers=H).status_code == 404
+        finally:
+            conn.close()
+        assert c.post("/api/jobs/clear-queue").status_code == 403
+        assert c.post("/api/jobs/clear-queue", headers=H).json() == {"cancelled": 0}
