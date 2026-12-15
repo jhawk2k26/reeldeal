@@ -170,6 +170,7 @@ class RemoteProc:
 
     def _read(self) -> None:
         rc = None
+        failed = refused = False  # failed: already explained on stderr; refused: the worker is fine, the command wasn't
         try:
             self._resp = self.remote._req("/v1/run", self._body, timeout=READ_TIMEOUT)
             if self._killed:
@@ -185,10 +186,18 @@ class RemoteProc:
                     self._err.put(msg["e"])
                 elif "rc" in msg:
                     rc = int(msg["rc"])
-        except (OSError, ValueError) as e:
+        except urllib.error.HTTPError as e:  # the worker refused the command itself
+            try:
+                why = json.loads(e.read()).get("detail")
+            except (OSError, ValueError, AttributeError):
+                why = None
+            self._err.put(f"{self.remote.name} refused to run it: {why or f'HTTP {e.code}'}")
+            failed = refused = True
+        except Exception as e:  # OSError, a broken chunked stream, our own close() from kill()...
             if not self._killed:
                 self._err.put(f"Lost contact with {self.remote.name} ({type(e).__name__}: {e}). "
                               "The original was not touched.")
+                failed = True
         finally:
             try:
                 if self._resp is not None:
@@ -197,7 +206,10 @@ class RemoteProc:
                 pass
             if rc is None:
                 rc = -9 if self._killed else -2
-                if not self._killed:
+                if not self._killed and not failed:
+                    self._err.put(f"Lost contact with {self.remote.name} (the connection closed mid-run). "
+                                  "The original was not touched.")
+                if not self._killed and not refused:
                     self.remote.online = False  # don't hand it more work until the next health check says so
             self.returncode = rc
             self._out.put(None)

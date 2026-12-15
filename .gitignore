@@ -20,3 +20,6 @@ build/
 .sync/
 scratch/
 *.log
+
+# worker NAS login (tools/worker/setup.sh)
+tools/worker/.env

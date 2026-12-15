@@ -111,9 +111,11 @@ class Worker:
         p = os.path.realpath(path)
         return any(p == root or p.startswith(root.rstrip("/") + "/") for root in map(os.path.realpath, self.shares.values()))
 
-    def binary(self, argv0: str) -> str | None:
+    def binary(self, argv0: str) -> list[str] | None:
+        """The command that runs this tool here; only ffmpeg and ffprobe exist as far as the hub is concerned."""
         name = Path(argv0.replace("\\", "/")).name.lower().removesuffix(".exe")
-        return {"ffmpeg": self.ffmpeg, "ffprobe": self.ffprobe}.get(name)
+        exe = {"ffmpeg": self.ffmpeg, "ffprobe": self.ffprobe}.get(name)
+        return [exe] if exe else None
 
     # ------------------------------------------------------------ hardware
     def working_encoders(self) -> list[str]:
@@ -283,7 +285,7 @@ def create_app(worker: Worker | None = None):
         if not cwd or not os.path.isdir(cwd) or not w.inside_share(cwd):
             raise HTTPException(400, f"working folder {cwd!r} isn't inside a share this worker has")
         timeout = body.get("timeout")
-        return StreamingResponse(w.run(rid, [exe, *argv[1:]], cwd, float(timeout) if timeout else None),
+        return StreamingResponse(w.run(rid, [*exe, *argv[1:]], cwd, float(timeout) if timeout else None),
                                  media_type="application/x-ndjson")
 
     @app.post("/v1/kill")

@@ -1,0 +1,32 @@
+# ReelDeal encode worker (Phase 3). On the worker machine, from the repo root:
+#   bash tools/worker/setup.sh          (first time: NAS login into tools/worker/.env, never into git)
+#   docker compose -f tools/worker/compose.yaml up -d --build
+# The token: on the hub, `python -m reeldeal.remote add <name> http://<this machine>:8796 --push-ssh <ssh host>`
+# writes ~/.reeldeal/worker.json here; this container reads it from /config.
+name: reeldeal
+services:
+  reeldeal-worker:
+    build:
+      context: ../..
+      dockerfile: tools/worker/Dockerfile
+    image: reeldeal-worker:local
+    container_name: reeldeal-worker
+    restart: unless-stopped
+    ports:
+      - "8796:8796"
+    gpus: all
+    environment:
+      REELDEAL_SHARES: "${REELDEAL_SHARE:-//192.168.0.88/Plex2026}=/media/share"
+    volumes:
+      - ${HOME}/.reeldeal:/config:ro
+      - media:/media/share
+    # Below normal priority, so the box stays usable while it encodes.
+    cpu_shares: 512
+
+volumes:
+  media:
+    driver: local
+    driver_opts:
+      type: cifs
+      device: "${REELDEAL_SHARE:-//192.168.0.88/Plex2026}"
+      o: "username=${NAS_USER},password=${NAS_PASS},uid=1000,gid=1000,vers=3.0,file_mode=0664,dir_mode=0775,nobrl"

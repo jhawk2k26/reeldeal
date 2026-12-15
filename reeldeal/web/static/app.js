@@ -1131,7 +1131,7 @@ function lanesHtml() {
     const mine = a.filter((j) => laneOf(j) === k);
     const waiting = mine.filter((j) => j.state === "queued").length;
     const left = mine.filter((j) => j.state === "running").map((j) => ETA_SMOOTH.get(j.id) ?? j.eta_sec).filter((x) => x != null);
-    return `<div class="lane"><b>${esc(LANE_LABEL[k] || k)}</b> <span class="muted small">${l.busy}${l.limit ? ` of ${l.limit}` : ""} busy${waiting ? ` \u00B7 ${waiting} waiting` : ""}${left.length ? ` \u00B7 current one done in ${esc(fmtEta(Math.max(...left)))}` : ""}</span></div>`;
+    return `<div class="lane"><b>${esc(l.label || LANE_LABEL[k] || k)}${l.online === false ? " <span class=\"muted small\">(offline)</span>" : ""}</b> <span class="muted small">${l.busy}${l.limit ? ` of ${l.limit}` : ""} busy${waiting ? ` \u00B7 ${waiting} waiting` : ""}${left.length ? ` \u00B7 current one done in ${esc(fmtEta(Math.max(...left)))}` : ""}</span></div>`;
   }).join("")}</div>`;
 }
 // A refusal (nothing to do, video gone...) ended before ffmpeg ran: no file was touched, so it's "Skipped", not red.
