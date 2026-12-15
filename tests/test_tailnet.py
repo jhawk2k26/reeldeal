@@ -42,3 +42,13 @@ def test_tailnet_host_allowed_only_for_this_pc(live):
     # the change guard still works through the proxy
     assert get("mypc.tail123.ts.net", "/api/jobs/1/cancel", method="POST").status_code == 403
     assert get("mypc.tail123.ts.net", "/api/jobs/1/cancel", method="POST", headers={"X-ReelDeal": "1"}).status_code == 404
+
+
+def test_tailnet_through_the_real_proxy(live):
+    """tailscale serve adds X-Forwarded-For with the phone's tailnet address; uvicorn reports that as the client."""
+    def get(host, xff):
+        return httpx.get(live + "/api/status", headers={"Host": host, "X-Forwarded-For": xff})
+    assert get("mypc.tail123.ts.net", "100.101.102.103").status_code == 200
+    assert get("mypc.tail123.ts.net", "fd7a:115c:a1e0::1234").status_code == 200
+    assert get("mypc.tail123.ts.net", "203.0.113.9").status_code == 403  # not a tailnet address
+    assert get("evil.com", "100.101.102.103").status_code == 403

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import os
 import subprocess
@@ -39,6 +40,20 @@ def tailnet_name() -> str | None:
         return name if name.endswith(".ts.net") else None
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
+
+
+TAILNET_NETS = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
+
+
+def tailnet_peer(addr: str) -> bool:
+    """Who's asking, as uvicorn reports it. Behind `tailscale serve` that's the phone's tailnet address
+    (uvicorn trusts X-Forwarded-For from 127.0.0.1); a direct local request is loopback. The app only
+    listens on 127.0.0.1, so nothing else can reach it at all."""
+    try:
+        ip = ipaddress.ip_address(addr)
+    except ValueError:
+        return False
+    return ip.is_loopback or any(ip in n for n in TAILNET_NETS)
 
 
 def host_only(header: str | None) -> str:
@@ -208,7 +223,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         # Host check stops DNS-rebinding pages from talking to us; the custom header stops
         # other websites from making changes (a cross-site form can't set it).
         host = host_only(request.headers.get("host"))
-        via_tailnet = host in tailnet_hosts and (request.client and request.client.host in ("127.0.0.1", "::1"))
+        via_tailnet = host in tailnet_hosts and tailnet_peer(request.client.host if request.client else "")
         if host not in LOCAL_HOSTS and not via_tailnet:
             return JSONResponse({"error": "ReelDeal only answers on this computer (127.0.0.1)."}, status_code=403)
         if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("x-reeldeal") != "1":
