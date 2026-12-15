@@ -56,13 +56,20 @@ def free_fix_track(ctx: Ctx, media: dict) -> int:
     return idx
 
 
+def check_free_fix(ctx: Ctx) -> int:
+    """Every reason a free fix can't work, without running anything (also checked when the job is submitted)."""
+    media = _media(ctx)
+    idx = free_fix_track(ctx, media)
+    if [i for i, a in enumerate(media.get("audio") or []) if a.get("default")] == [idx]:
+        raise JobError(f"Track {idx + 1} is already the only default. Nothing to fix.")
+    return idx
+
+
 def build_free_fix(ctx: Ctx) -> Plan:
     """2.4: make an existing compatible track the default. Copies everything; only flags change."""
     media = _media(ctx)
-    idx = free_fix_track(ctx, media)
+    idx = check_free_fix(ctx)
     audio = media["audio"]
-    if [i for i, a in enumerate(audio) if a.get("default")] == [idx]:
-        raise JobError(f"Track {idx + 1} is already the only default. Nothing to fix.")
     src, out = ctx.file["path"], out_path(ctx)
     cmd = [_ffmpeg(), "-hide_banner", "-nostdin", "-y", "-i", tools.long_path(src), *stream_maps(src),
            "-map_metadata", "0", "-map_chapters", "0", "-c", "copy",
@@ -79,10 +86,9 @@ def add_dd_source(audio: list[dict]) -> int:
     return main_track(audio)
 
 
-def build_add_dd(ctx: Ctx) -> Plan:
-    """2.5: add a Dolby Digital track (made from the current default) as the new first + default track."""
-    media = _media(ctx)
-    audio = media.get("audio") or []
+def check_add_dd(ctx: Ctx) -> int:
+    """Every reason a new DD track can't help, without running anything (also checked when the job is submitted)."""
+    audio = _media(ctx).get("audio") or []
     k = add_dd_source(audio)
     src_track = audio[k]
     if src_track.get("codec") == "aac" and (src_track.get("channels") or 0) <= 2:
@@ -91,6 +97,16 @@ def build_add_dd(ctx: Ctx) -> Plan:
     if any(a.get("codec") == "ac3" and not a.get("commentary")
            and (src_lang is None or a.get("language") in (src_lang, None)) for a in audio):
         raise JobError("It already has a compatible Dolby Digital track. Use the free fix to make that one the default.")
+    return k
+
+
+def build_add_dd(ctx: Ctx) -> Plan:
+    """2.5: add a Dolby Digital track (made from the current default) as the new first + default track."""
+    media = _media(ctx)
+    audio = media.get("audio") or []
+    k = check_add_dd(ctx)
+    src_track = audio[k]
+    src_lang = src_track.get("language")
     ch, rate, note = dd_layout(src_track)
     label = "Dolby Digital 5.1" if ch == 6 else "Dolby Digital 2.0"
     src, out = ctx.file["path"], out_path(ctx)
@@ -119,6 +135,7 @@ from .chunked import Chunked  # noqa: E402
 from .encoders import Factors, Options  # noqa: E402
 from .sample import build_sample  # noqa: E402  (sample builds on the same Plan/Ctx)
 
+PRECHECKS = {"free-fix": check_free_fix, "add-dd": check_add_dd}  # jobs.py runs these on submit
 LANE_FOR = encoders.lane_for  # jobs.py: which lane(s) a sample/shrink may run in (hybrid = either)
 
 

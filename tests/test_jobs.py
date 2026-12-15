@@ -325,6 +325,7 @@ def test_quote_and_titles(client, app, tmp_path):
     conn = db.connect(tmp_path / "data" / "library.db")
     fid = add_file(conn, attention=("free-fix",))
     runner.preflight = lambda *a, **k: {}
+    runner.prechecks = {}  # the fake row has no audio at all; the submit-time checks have their own tests
     q = client.get("/api/jobs/quote", params={"file_id": fid, "action": "free-fix"}).json()
     assert q["problem"] is None and q["work_bytes"] == 1000 and q["share_bytes"] == 1000 and q["seconds"] >= 120
     assert client.get("/api/jobs/quote", params={"file_id": fid, "action": "nope"}).status_code == 400

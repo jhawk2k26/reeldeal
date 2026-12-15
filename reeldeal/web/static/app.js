@@ -1063,7 +1063,7 @@ function jobResult(j) {
     return r.passed && r.cq != null ? `VMAF ${(+r.vmaf_mean || 0).toFixed(1)} at CQ ${r.cq}${r.projected_size ? `, about ${fmtSize(r.projected_size)} after shrinking` : ""}`
       : `couldn't reach ${r.preset || "target"} quality (best VMAF ${(+r.vmaf_mean || 0).toFixed(1)})`;
   }
-  if (j.action === "test-clip" && r.clip) return `Clip: ${basename(r.clip)}`;
+  if (j.action === "test-clip" && r.clip) return `Clip: ${esc(basename(r.clip))}`;
   if (r.size_after) return `${fmtSize(r.size_before)} \u2192 ${fmtSize(r.size_after)}`;
   return "";
 }
