@@ -115,6 +115,7 @@ def test_runner_checks_at_submit_and_at_start(tmp_path):
                      "row": {"status": "broken"}, "scanned_at": time.time()})
     fid = conn.execute("SELECT id FROM files").fetchone()[0]
     r = JobRunner(tmp_path / "t.db", Settings(tmp_path), tmp_path)
+    r.prechecks = {}  # this row has no media; here we test the status/unchanged checks, not the free-fix rules
     with pytest.raises(JobError, match="broken"):
         r.submit(fid, "free-fix")
     assert db.jobs_active(conn) == []  # refused jobs aren't queued

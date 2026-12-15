@@ -159,6 +159,9 @@ class JobRunner:
         self.rescan: Callable[[str], object] = lambda path: None  # the app plugs in Scanner.rescan_one
         # job -> a lane, or lanes in order of preference (hybrid). The encoder code may provide LANE_FOR.
         from . import actions as _actions
+        # action -> a check that raises the same JobError the builder would (only used with the real builders)
+        self.prechecks: dict[str, Builder] = dict(getattr(_actions, "PRECHECKS", {}))
+        self._real_builders = BUILDERS
         self.lane_for: Callable[[dict], str | tuple] = getattr(_actions, "LANE_FOR", None) or default_lane_for
         self.listeners: list[Callable[[int, dict], None]] = []  # called on every state change (tests, Phase 3)
         from .safety import preflight  # (safety imports JobError from here)
@@ -249,6 +252,7 @@ class JobRunner:
                 if j["state"] == "swapping":
                     self._reconcile_swap(j)
                     continue
+                self._drop_stray_tmp(conn, j)  # the rerun copies it again from scratch
                 self._requeue(j, "App closed while it was running; picking it up again.", restart=True)
             keep = {j["id"] for j in db.jobs_active(conn)}
             days = float(self.cfg("keep_resume_days", 7) or 0)
@@ -333,6 +337,12 @@ class JobRunner:
             self._thread.join(timeout)
 
     # ------------------------------------------------------------ public API
+    def _precheck(self, action: str, file: dict, params: dict | None) -> None:
+        check = self.prechecks.get(action)
+        if check and self.builders.get(action) is self._real_builders.get(action):
+            check(Ctx(job={"id": None, "action": action, "params": params or {}}, file=file,
+                      work=self.work_root(), settings=self.settings, runner=self))
+
     def submit(self, file_id: int | None, action: str, params: dict | None = None) -> dict:
         if action not in LANES:
             raise JobError(f"Unknown action '{action}'. Pick one of: {', '.join(ACTIONS)}.")
@@ -352,7 +362,8 @@ class JobRunner:
                     options_for(file, params)
                 if action == "shrink":
                     self._check_worth_shrinking(conn, file, params)
-                self.preflight(action, file, self.work_root(), params)
+                self.preflight(action, file, self.work_root(), params)  # broken / changed / no room come first
+                self._precheck(action, file, params)
             with self._cond:
                 if file_id is not None:
                     busy = db.job_active_for_file(conn, file_id)
@@ -384,7 +395,7 @@ class JobRunner:
         return {"queued": queued, "skipped": skipped}
 
     def cancel(self, job_id: int) -> dict:
-        notify_cancelled = False
+        notify_cancelled, proc = False, None
         with self._session() as conn:
             with self._cond:
                 job = db.job_get(conn, job_id)
@@ -401,14 +412,30 @@ class JobRunner:
                     notify_cancelled = True
                 else:
                     run.ctx.cancelled.set()
-                    if run.proc:
-                        kill_tree(run.proc)
+                    proc = run.proc
                 self._cond.notify_all()
             if notify_cancelled:
                 self._notify(job_id)
+                self._drop_stray_tmp(conn, job)
             if run is not None:
+                if proc:  # taskkill can take seconds: do it outside the lock so the rest of the queue keeps moving
+                    kill_tree(proc)
                 run.thread.join(30)
             return db.job_get(conn, job_id)
+
+    def _drop_stray_tmp(self, conn, job: dict) -> None:
+        """A crash while copying the new version to the share leaves <name>.reeldeal-tmp<ext> beside the original
+        (Plex can see it). Before the swap journal exists nothing points at that file, so remove it."""
+        from .swap import SWAP_ACTIONS, tmp_path_for
+        if job.get("action") not in SWAP_ACTIONS or job.get("journal") or not job.get("file_id"):
+            return
+        f = db.get(conn, job["file_id"])
+        if not f or not f.get("path"):
+            return
+        try:
+            tmp_path_for(Path(f["path"])).unlink(missing_ok=True)
+        except OSError:
+            pass  # share offline: the next run of this job, or the next start, tries again
 
     def retry(self, job_id: int) -> dict:
         """Queue a failed or cancelled job again under the same id. A shrink with kept chunks resumes from them."""
@@ -476,6 +503,8 @@ class JobRunner:
                 for i in ids:
                     db.job_update(conn, i, state="cancelled", finished=now, eta_sec=None)
                 self._cond.notify_all()
+            for i in ids:
+                self._drop_stray_tmp(conn, db.job_get(conn, i) or {})
         for i in ids:
             self._notify(i)
         return len(ids)
@@ -519,6 +548,7 @@ class JobRunner:
                 with self._session() as conn:
                     self._check_worth_shrinking(conn, file, params)
             out["space"] = self.preflight(action, file, self.work_root(), params) or {}
+            self._precheck(action, file, params)
         except JobError as e:
             out["problem"] = str(e)
         return out
@@ -535,11 +565,16 @@ class JobRunner:
                 if r.get("why"):
                     continue
                 f = db.get(conn, r["id"])
+                try:
+                    self._precheck(action, f, params)
+                except JobError:
+                    continue  # submit_bulk would skip it too
                 w, sh = expected_sizes(action, f, params)
                 n, share, seconds, biggest = n + 1, share + sh, seconds + estimate_seconds(action, f, params, factors), max(biggest, w)
-        lanes = self.lane_limit(LANES[action])
+        lane_names = self._lanes_for({"action": action, "params": params or {}})
+        lanes = sum(self.lane_limit(ln) for ln in lane_names)
         return {"tag": tag, "action": action, "count": n, "share_bytes": share, "work_bytes": biggest,
-                "seconds": seconds, "lanes": lanes, "wall_seconds": int(seconds / max(1, min(lanes, n or 1)))}
+                "seconds": seconds, "lanes": lanes, "lane_names": list(lane_names), "wall_seconds": int(seconds / max(1, min(lanes, n or 1)))}
 
     def _check_worth_shrinking(self, conn, file: dict, params: dict | None) -> None:
         from .safety import check_worth_shrinking
@@ -579,6 +614,8 @@ class JobRunner:
             j = {k: v for k, v in j.items() if k != "log_tail"}  # the full log is on GET /api/jobs/{id}
             j["title"], j["path"] = names.get(j.get("file_id"), (None, None))
             j["file_ignored"] = j.get("file_id") in ignored  # you said it can't be fixed: don't nag about it
+            if not j.get("lane"):  # not started yet: show it in the lane it will run in (hybrid: its first choice)
+                j["lane"] = self._lanes_for(j)[0]
             out.append(j)
         return out
 

@@ -128,14 +128,13 @@ def test_free_fix_refuses_when_nothing_to_fix(rig):
     movie = make(root / "Fine (2018).mkv", ("ac3", 6, True, "DD 5.1", []))
     conn = scan()
     fid = file_id(conn, movie)
-    j = wait(runner, runner.submit(fid, "free-fix")["id"])
-    assert j["state"] == "failed" and "no free fix" in j["error"]
-    j = wait(runner, runner.submit(fid, "free-fix", {"track_index": 3})["id"])
-    assert j["state"] == "failed" and "doesn't exist" in j["error"]
-    j = wait(runner, runner.submit(fid, "free-fix", {"track_index": 0})["id"])
-    assert j["state"] == "failed" and "already the only default" in j["error"]
+    # refused when submitted (audit item 10), so no dead job lands in the queue
+    for params, why in ((None, "no free fix"), ({"track_index": 3}, "doesn't exist"),
+                        ({"track_index": 0}, "already the only default")):
+        with pytest.raises(JobError, match=why):
+            runner.submit(fid, "free-fix", params)
+    assert runner.snapshot()["recent"] == []
     assert not (root / ".reeldeal-quarantine").exists()
-    assert JobError  # (imported for readers: builders refuse with JobError)
 
 
 # ---------------------------------------------------------------- 2.5 add-dd
@@ -207,10 +206,11 @@ def test_add_dd_refusals(rig):
     stereo = make(root / "Stereo (2010).mkv", ("aac", 2, True, "AAC", []))
     has_dd = make(root / "HasDD (2011).mkv", ("dca", 6, True, "DTS", ["-strict", "-2"]), ("ac3", 6, False, "DD", []))
     conn = scan()
-    j = wait(runner, runner.submit(file_id(conn, stereo), "add-dd")["id"])
-    assert j["state"] == "failed" and "Stereo AAC" in j["error"]
-    j = wait(runner, runner.submit(file_id(conn, has_dd), "add-dd")["id"])
-    assert j["state"] == "failed" and "free fix" in j["error"]
+    with pytest.raises(JobError, match="Stereo AAC"):
+        runner.submit(file_id(conn, stereo), "add-dd")
+    with pytest.raises(JobError, match="free fix"):
+        runner.submit(file_id(conn, has_dd), "add-dd")
+    assert runner.snapshot()["recent"] == []
 
 
 # ---------------------------------------------------------------- 2.7 shrink

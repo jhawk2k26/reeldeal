@@ -14,6 +14,7 @@ from . import db, footage, naming, tools
 from .analysis import analyze
 from .analysis.summary import hdr_label
 from .probe import PROBE_VERSION, mark_zero_fill, normalize, plex_audio_choice, zero_fill
+from .config import DEFAULT_EXCLUDES
 from .sources import path_under, to_display
 
 FOOTAGE_MIN_BYTES = 1024 * 1024  # short drone clips are often under the 20 MB movie floor
@@ -163,6 +164,8 @@ class Scanner:
                                 continue
                             stack.append(entry.path)
                         elif entry.is_file(follow_symlinks=False):
+                            if ".reeldeal-tmp." in entry.name.lower():
+                                continue  # a swap copying in right now (or a crash leftover), not another copy
                             if naming.is_incomplete(entry.name):
                                 st = entry.stat()
                                 yield entry.path, st.st_size, st.st_mtime, True
@@ -205,7 +208,8 @@ class Scanner:
     def _run(self, sources: list[dict]) -> None:
         conn = db.connect(self.db_path)
         cfg = self.settings["scan"]
-        excludes = {e.lower() for e in cfg.get("exclude") or []}
+        # A saved list adds to the built-in one: dropping a default (e.g. ReelDeal Test Clips) is never wanted
+        excludes = {e.lower() for e in [*DEFAULT_EXCLUDES, *(cfg.get("exclude") or [])]}
         qname = ((self.settings.data.get("jobs") or {}).get("quarantine_name") or "").strip().lower()
         if qname:
             excludes.add(qname)
