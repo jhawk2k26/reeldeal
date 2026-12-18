@@ -190,3 +190,69 @@ def test_check_output_rules():
 def test_decode_points():
     assert decode_points(600) == [(None, None)]
     assert decode_points(7200) == [(1440.0, 120.0), (3600.0, 120.0), (5760.0, 120.0)]
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("failure", ["mkdir", "rename"])
+def test_disk_full_settles_failed(rig, monkeypatch, failure):
+    from reeldeal import swap
+    runner, conn, fid, root, movie = rig
+    runner.builders["free-fix"] = flip_default
+    monkeypatch.setattr(runner, "max_attempts", lambda: 1)
+    original = sha(movie)
+    rename = swap.os.rename
+
+    def fail(src, dst):
+        if src == swap.tmp_path_for(movie):
+            raise OSError(28, "disk full")
+        rename(src, dst)
+
+    mkdir = Path.mkdir
+
+    def fail_mkdir(path, *args, **kwargs):
+        if path == root / ".reeldeal-quarantine" / "Movies" / movie.parent.name:
+            raise OSError(28, "disk full")
+        mkdir(path, *args, **kwargs)
+
+    if failure == "mkdir":
+        monkeypatch.setattr(Path, "mkdir", fail_mkdir)
+    else:
+        monkeypatch.setattr(swap.os, "rename", fail)
+    job = run_job(runner, fid, "free-fix")
+    assert job["state"] == "failed" and not job["journal"] and "disk full" in job["error"]
+    assert sha(movie) == original and not job["undo"] and not swap.tmp_path_for(movie).exists()
+
+
+def test_failed_swap_keeps_substituted_staging_file(tmp_path, monkeypatch):
+    from reeldeal import swap
+    original, staged = tmp_path / "movie", tmp_path / "stage"
+    original.write_bytes(b"original")
+    staged.write_bytes(b"encoded")
+
+    def refuse(*args):
+        staged.write_bytes(b"another file")
+        raise PermissionError()
+
+    monkeypatch.setattr(swap.os, "rename", refuse)
+    with pytest.raises(swap.JobError, match="changed"):
+        swap.swap_in(original, staged, str(tmp_path), "held", q=tmp_path / "held")
+    assert original.read_bytes() == b"original"
+    assert staged.read_bytes() == b"another file"
+
+
+def test_cancel_during_copy_excludes_partial_from_scans(tmp_path):
+    from threading import Event
+    from types import SimpleNamespace
+    from reeldeal import naming, swap
+    original, encoded = tmp_path / "movie.MKV", tmp_path / "encoded.mkv"
+    original.write_bytes(b"original")
+    encoded.write_bytes(b"output")
+    ctx = SimpleNamespace(cancelled=Event())
+    ctx.cancelled.set()
+    with pytest.raises(swap.JobError, match="cancelled"):
+        swap.stage_copy(ctx, encoded, original)
+    partial = swap.tmp_path_for(original)
+    assert original.read_bytes() == b"original" and partial.exists()
+    assert naming.is_video(original.name) and not naming.is_video(partial.name)
+    with pytest.raises(swap.JobError, match="already exists"):
+        swap.stage_copy(ctx, encoded, original)

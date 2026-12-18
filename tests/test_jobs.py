@@ -5,7 +5,9 @@ No real media work happens here: the real actions (free-fix, add-dd, ...) arrive
 
 import json
 import shutil
+import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -68,6 +70,72 @@ def test_progress_parsing():
     assert st["out_time"] == 1.5
     parse_progress("total_size=1048576", st)  # bytes written: progress for stream copies
     assert st["bytes"] == 1048576
+
+
+@needs_ffmpeg
+def test_live_encode_excludes_second_process(runner, tmp_path):
+    runner.builders["test-clip"] = fake_encode(60)
+    jid = runner.submit(None, "test-clip")["id"]
+    wait_for(lambda: (runner.get(jid)["progress"] or 0) > 0)
+    subprocess.run([sys.executable, "-c", """
+import sys
+from pathlib import Path
+from reeldeal.config import Settings
+from reeldeal.jobs import JobError, JobRunner
+root = Path(sys.argv[1])
+r = JobRunner(root / 't.db', Settings(root), root)
+for call in (r.recover, r.start):
+    try:
+        call()
+    except JobError as exc:
+        assert exc.status == 409
+    else:
+        raise AssertionError('live queue taken over')
+""", str(tmp_path)], check=True, timeout=15)
+    assert runner.get(jid)["state"] == "running"
+
+
+def test_crash_releases_queue(tmp_path):
+    subprocess.run([sys.executable, "-c", """
+import os, sys
+from pathlib import Path
+from reeldeal import db
+from reeldeal.config import Settings
+from reeldeal.jobs import JobRunner
+root = Path(sys.argv[1])
+r = JobRunner(root / 't.db', Settings(root), root)
+r.builders['test-clip'] = lambda ctx: os._exit(0)
+r.start()
+r.submit(None, 'test-clip')
+r._thread.join(8)
+raise AssertionError('worker never ran')
+""", str(tmp_path)], check=True, timeout=15)
+    r = JobRunner(tmp_path / "t.db", Settings(tmp_path), tmp_path)
+    assert r.recover() == 1
+    assert r.get(1)["state"] == "queued"
+    assert r.recover() == 0
+
+
+def test_stop_timeout_keeps_queue_until_worker_exits(runner, tmp_path):
+    entered, release = threading.Event(), threading.Event()
+
+    def blocked(ctx):
+        entered.set()
+        release.wait(15)
+        raise JobError("stopped")
+
+    runner.builders["test-clip"] = blocked
+    runner.submit(None, "test-clip")
+    other = JobRunner(runner.db_path, Settings(tmp_path), tmp_path)
+    try:
+        assert entered.wait(5)
+        runner.stop(timeout=0)
+        with pytest.raises(JobError, match="Another ReelDeal"):
+            other.recover()
+    finally:
+        release.set()
+        runner.stop()
+    other.recover()
 
 
 @needs_ffmpeg

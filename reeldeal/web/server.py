@@ -10,7 +10,7 @@ import subprocess
 import shutil
 import threading
 import time
-from collections import defaultdict
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 
@@ -92,14 +92,11 @@ def dashboard(rows: list[dict], setups: list[dict]) -> dict:
     shrink = [r for r in ok if r.get("verdict") in ("shrink", "shrink_fix") and (r.get("savings") or 0) > 0
               and not r.get("ignored")]
 
-    dupes: dict = defaultdict(list)
-    for r in ok:
-        if r.get("kind") == "movie" and r.get("title"):
-            dupes[(r["title"].lower().strip(), r.get("year"))].append(r)
+    from ..cleanup import candidates
     duplicates = [
-        {"title": g[0]["title"], "year": g[0].get("year"), "size": sum(x["size"] for x in g),
+        {"review": True, "title": g[0]["title"], "year": g[0].get("year"), "size": sum(x["size"] for x in g),
          "files": [{"id": x["id"], "path": x["path"], "size": x["size"], "res": x.get("res"), "hdr": x.get("hdr")} for x in sorted(g, key=lambda x: -x["size"])]}
-        for g in dupes.values() if len(g) > 1
+        for g in candidates(ok)
     ]
 
     per_setup = {}
@@ -149,6 +146,16 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     runner = jobs.JobRunner(db_path, settings, data_dir)
     runner.rescan = sc.rescan_one  # after a swap/undo, re-read that one file
 
+    alerts = deque(maxlen=100)
+    alert_lock = threading.Lock()
+
+    def job_alert(job_id, job):
+        if job and job["state"] in ("done", "failed") and job.get("finished"):
+            with alert_lock:
+                alerts.append({k: job[k] for k in ("id", "action", "state", "finished")})
+
+    runner.listeners.append(job_alert)
+
     def after_sample(job_id, job):  # a fresh sample replaces that file's ballpark verdict
         if job and job["state"] == "done" and job["action"] == "sample" and job.get("file_id"):
             c = db.connect(db_path, init=False)
@@ -197,11 +204,28 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             c.close()
         sc.rescan_one(undo["original"])  # its modified time changed back: keep the library row in step
     runner.listeners.append(after_footage_shrink)
+    monitor = scanner.FolderMonitor(db_path, settings)
+    stopping = threading.Event()
+
+    def repeat(fn, seconds):
+        while not stopping.is_set():
+            try:
+                fn()
+            except Exception:
+                # Retry on the next tick. Never log sensitive Plex or source details.
+                import logging
+                logging.getLogger(__name__).warning("%s check failed", fn.__name__)
+            stopping.wait(seconds)
+
     runner.start()
+    threading.Thread(target=repeat, args=(runner.poll_playback, 5), daemon=True, name="plex-playback").start()
 
     @asynccontextmanager
     async def lifespan(_app):
+        threading.Thread(target=repeat, args=(monitor.poll, 60), daemon=True, name="folder-monitor").start()
         yield
+        monitor.cancel()
+        stopping.set()
         runner.stop()  # kill any ffmpeg we started; its job ends as failed "app closed"
 
     app = FastAPI(title="ReelDeal", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
@@ -214,6 +238,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         finally:
             c.close()
 
+    from . import reports
+    reports.register(app, conn, settings, sc)
     from . import encode_api
     encode_api.register(app, settings, conn, data_dir)
     from . import cleanup_api
@@ -358,7 +384,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         async def stream():
             last, quiet = None, 0
             while not await request.is_disconnected():
-                snap = await asyncio.to_thread(lambda: {**sc.snapshot(), "jobs": runner.snapshot()})
+                snap = await asyncio.to_thread(lambda: {**sc.snapshot(), "revision": monitor.revision, "jobs": runner.snapshot()})
+                with alert_lock:
+                    snap["alerts"] = list(alerts)
                 payload = json.dumps(snap)
                 if payload != last:
                     last, quiet = payload, 0
@@ -426,6 +454,25 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     def get_settings():
         return {"setups": setups_payload(), "scan": settings["scan"], "data_dir": str(data_dir), "tools": tools.version_info()}
 
+    @app.get("/api/automation")
+    def automation():
+        return {"pause": bool((settings.data.get("plex") or {}).get("pause")),
+                "watch": bool(settings.data.get("watch"))}
+
+    @app.put("/api/automation")
+    def set_automation(body: dict):
+        if set(body) not in ({"watch"}, {"pause"}) or type(next(iter(body.values()))) is not bool:
+            raise HTTPException(400, "Choose one automation setting.")
+        with settings.edit() as data:
+            if "pause" in body:
+                cfg = data.get("plex") or {}
+                if body["pause"] and not cfg.get("token"):
+                    raise HTTPException(400, "Save a Plex token before enabling playback pauses.")
+                data["plex"] = {**cfg, **body}
+            else:
+                data.update(body)
+        return automation()
+
     @app.get("/api/plex")
     def get_plex():
         cfg = settings.data.get("plex") or {}
@@ -445,6 +492,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 if not url.startswith(("http://", "https://")):
                     raise HTTPException(400, "The Plex address starts with http://")
                 cfg["url"] = url
+            if not cfg.get("token"):
+                cfg["pause"] = False
             settings.data["plex"] = cfg
         return get_plex()
 
@@ -493,11 +542,11 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.get("/api/jobs/quote")
     def quote_job(file_id: int, action: str, request: Request):
         """Time and space a job would take, and why it would be refused - shown before you confirm."""
-        return job_call(runner.quote, file_id, action, job_params(request) or None)
+        return job_call(runner.quote, file_id, action, encode_api.hardware_default(action, job_params(request) or None))
 
     @app.get("/api/jobs/quote-bulk")
     def quote_jobs_bulk(tag: str, action: str, request: Request):
-        return job_call(runner.quote_bulk, tag, action, job_params(request) or None)
+        return job_call(runner.quote_bulk, tag, action, encode_api.hardware_default(action, job_params(request) or None))
 
     @app.post("/api/jobs")
     def create_job(body: dict):
@@ -505,11 +554,17 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             file_id = int(body["file_id"])
         except (KeyError, TypeError, ValueError):
             raise HTTPException(400, "Which video? Send file_id.") from None
-        return job_call(runner.submit, file_id, str(body.get("action") or ""), body.get("params"))
+        return job_call(runner.submit, file_id, str(body.get("action") or ""),
+                        encode_api.hardware_default(body.get("action"), body.get("params")))
 
     @app.post("/api/jobs/bulk")
     def create_jobs_bulk(body: dict):
-        return job_call(runner.submit_bulk, str(body.get("tag") or ""), str(body.get("action") or ""), body.get("params"))
+        return job_call(runner.submit_bulk, str(body.get("tag") or ""), str(body.get("action") or ""),
+                        encode_api.hardware_default(body.get("action"), body.get("params")))
+
+    @app.post("/api/jobs/control")
+    def queue_control(body: dict):
+        return job_call(runner.control, body)
 
     @app.post("/api/jobs/clear-queue")
     def clear_queue():

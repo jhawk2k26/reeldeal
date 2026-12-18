@@ -9,7 +9,7 @@ from contextlib import contextmanager
 import pytest
 from fastapi.testclient import TestClient
 
-from reeldeal import db
+from reeldeal import db, swap
 from reeldeal.web import cleanup_api
 from reeldeal.web.server import create_app
 
@@ -79,7 +79,9 @@ def swapped(env, rel, orig_size=5000, new_size=2000):
     (lib / Q / ".plexignore").write_text("*\n", encoding="utf-8")
     with env["conn"]() as c:
         fid = add_file(c, new)
-        jid = add_job(c, fid, undo={"original": str(new), "quarantine": str(q)})
+        jid = add_job(c, fid, undo={"original": str(new), "quarantine": str(q),
+                                    "original_fingerprint": swap.fingerprint(q),
+                                    "new_sha256": swap.sha256_file(new), "new_size": new_size})
     return new, q, jid
 
 
@@ -114,6 +116,17 @@ def test_quarantine_delete_clears_undo(env):
         job = db.job_get(c, jid)
     assert job["undo"] is None and job["result"]["original_deleted"] > 0 and job["result"]["size_before"] == 1
     assert env["client"].get("/api/cleanup/quarantine").json()["items"] == []
+
+
+def test_recovered_purge_savings(env):
+    _, q, jid = swapped(env, "Recovered.mkv")
+    with env["conn"]() as c:
+        db.job_update(c, jid, result={"note": "Recovered"})
+    client = env["client"]
+    assert client.get("/api/report").json()["pending_bytes"] == 3000
+    client.post("/api/cleanup/quarantine/delete", json={"paths": [str(q)], "confirm": "DELETE"}, headers=H)
+    report = client.get("/api/report").json()
+    assert report["reclaimed_bytes"] == 3000 and report["pending_bytes"] == 0
 
 
 def test_bad_confirm_is_400(env):
@@ -171,16 +184,20 @@ def dupes(env):
 
 def test_duplicate_listing_and_delete(env):
     big, small, (big_id, small_id, _) = dupes(env)
+    with env["conn"]() as c:
+        add_file(c, write(small, 3000))
     groups = env["client"].get("/api/cleanup/duplicates").json()["groups"]
     assert len(groups) == 1
     g = groups[0]
-    assert g["title"] == "Some Movie" and g["year"] == 2020 and g["size"] == 4000
+    assert g["title"] == "Some Movie" and g["year"] == 2020 and g["size"] == 6000
     assert [f["id"] for f in g["files"]] == [big_id, small_id]
     assert all(f["exists"] and not f["busy"] for f in g["files"])
     assert g["files"][0]["codec_name"] == "h264" and g["files"][0]["path"] == str(big)
     r = env["client"].post("/api/cleanup/duplicates/delete", json={"file_id": small_id, "confirm": "DELETE"}, headers=H)
     assert r.status_code == 200, r.text
-    assert r.json() == {"deleted": str(small), "freed": 1000, "kept": [str(big)]}
+    assert r.json()["freed"] == 0 and r.json()["kept"] == [str(big)]
+    held = r.json()["quarantined"]
+    assert os.path.exists(held)
     assert not small.exists() and big.exists()
     with env["conn"]() as c:
         assert db.get(c, small_id) is None and db.get(c, big_id) is not None
@@ -188,6 +205,14 @@ def test_duplicate_listing_and_delete(env):
     # the one left isn't a duplicate any more
     r = env["client"].post("/api/cleanup/duplicates/delete", json={"file_id": big_id, "confirm": "DELETE"}, headers=H)
     assert r.status_code == 409 and big.exists()
+    client = env["client"]
+    purge = client.post("/api/cleanup/quarantine/delete", json={"paths": [held], "confirm": "DELETE"}, headers=H)
+    assert "retention" in purge.json()["refused"][0]["why"]
+    small.write_bytes(b"occupied")
+    assert client.post("/api/cleanup/duplicates/restore", json={"path": held}, headers=H).status_code == 409
+    small.unlink()
+    assert client.post("/api/cleanup/duplicates/restore", json={"path": held}, headers=H).status_code == 200
+    assert small.read_bytes() == big.read_bytes() and not os.path.exists(held)
 
 
 def test_duplicate_only_copy_left(env):
@@ -213,3 +238,173 @@ def test_duplicate_busy_unknown_and_changed(env):
     r = c.post("/api/cleanup/duplicates/delete", json={"file_id": big_id, "confirm": "DELETE"}, headers=H)
     assert r.status_code == 409 and "changed" in r.json()["detail"]
     assert big.exists()
+
+
+def test_matching_rules(env):
+    from reeldeal.cleanup import compatible
+    big, small, ids = dupes(env)
+    with env["conn"]() as c:
+        add_file(c, write(env["lib"] / "Movie Extended.mkv", 100))
+        for i in range(2):
+            add_file(c, write(env["lib"] / f"no-year{i}.mkv", 100), year=None)
+    for endpoint, key in [("dashboard", "duplicates"), ("cleanup/duplicates", "groups")]:
+        groups = env["client"].get("/api/" + endpoint).json()[key]
+        assert len(groups) == 1 and groups[0]["review"]
+        assert {x["id"] for x in groups[0]["files"]} == set(ids[:2])
+    assert not compatible({"path": "M {imdb-tt123}"}, {"imdb_id": "tt124"})
+    for key in ("duration", "tmdb_id", "fingerprint"):
+        assert not compatible({key: 10}, {key: 15})
+
+
+@pytest.mark.parametrize("data", [b"", b"y" * 2000])
+def test_invalid_replacement(env, data):
+    new, q, jid = swapped(env, "film.mkv")
+    new.write_bytes(data)
+    r = env["client"].post("/api/cleanup/quarantine/delete", json={"paths": [str(q)], "confirm": "DELETE"}, headers=H)
+    assert r.json()["refused"] and q.exists()
+    with env["conn"]() as c:
+        assert db.job_get(c, jid)["undo"]
+
+
+def test_duplicate_race_and_retention(env):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    big, small, ids = dupes(env)
+    with env["conn"]() as c:
+        add_file(c, write(small, 3000))
+    client = env["client"]
+    gate = Barrier(2)
+
+    def move(fid):
+        gate.wait()
+        return client.post("/api/cleanup/duplicates/delete", json={"file_id": fid, "confirm": "DELETE"}, headers=H)
+
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(move, ids[:2]))
+    assert sorted(r.status_code for r in results) == [200, 409]
+    assert big.exists() != small.exists()
+    held = next(r.json()["quarantined"] for r in results if r.status_code == 200)
+    client.app.state.settings.data["jobs"]["duplicate_retention_days"] = 0
+    survivor = big if big.exists() else small
+    body = {"paths": [held], "confirm": "DELETE"}
+    survivor.write_bytes(b"y" * 3000)
+    assert client.post("/api/cleanup/quarantine/delete", json=body, headers=H).json()["refused"]
+    write(survivor, 3000)
+    assert client.get("/api/report").json()["reclaimed_bytes"] == 0
+    assert client.post("/api/cleanup/quarantine/delete", json=body, headers=H).json()["freed"] == 3000
+    assert client.get("/api/report").json()["reclaimed_bytes"] == 3000
+
+
+@pytest.mark.parametrize("data", [b"", b"y" * 3000])
+def test_unverified_survivor(env, data):
+    big, small, ids = dupes(env)
+    with env["conn"]() as c:
+        add_file(c, write(small, 3000))
+    big.write_bytes(data)
+    r = env["client"].post("/api/cleanup/duplicates/delete", json={"file_id": ids[1], "confirm": "DELETE"}, headers=H)
+    assert r.status_code == 409 and small.read_bytes() == b"x" * 3000
+
+
+def test_undo_excludes_submit_retry_cleanup_and_second_undo(env):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from reeldeal.jobs import JobError
+    new, q, jid = swapped(env, "movie.mkv")
+    runner = env["client"].app.state.jobs
+    with env["conn"]() as c:
+        fid = db.job_get(c, jid)["file_id"]
+        failed = add_job(c, fid, state="failed")
+    entered, release = Event(), Event()
+
+    def pause(job, runner):
+        entered.set()
+        assert release.wait(10)
+        return swap.undo_swap(job["undo"])
+
+    runner.undoers["shrink"] = pause
+    with ThreadPoolExecutor(1) as pool:
+        pending = pool.submit(runner.undo, jid)
+        try:
+            assert entered.wait(5)
+            for fn, args in [(runner.submit, (fid, "free-fix")), (runner.retry, (failed,)), (runner.undo, (jid,))]:
+                with pytest.raises(JobError) as err:
+                    fn(*args)
+                assert err.value.status == 409
+            r = env["client"].post("/api/cleanup/quarantine/delete", json={"paths": [str(q)], "confirm": "DELETE"}, headers=H)
+            assert r.status_code == 409 and q.exists()
+        finally:
+            release.set()
+        assert pending.result()["state"] == "undone"
+    assert new.stat().st_size == 5000
+
+
+def test_cross_process_gate(env):
+    import subprocess
+    import sys
+    from reeldeal.jobs import media_operation
+    code = """
+import sqlite3, sys
+from reeldeal.jobs import JobError, media_operation
+try:
+    with media_operation(sqlite3.connect(sys.argv[1])):
+        sys.exit(1)
+except JobError as exc:
+    assert exc.status == 409
+"""
+    with env["conn"]() as c, media_operation(c):
+        subprocess.run([sys.executable, "-c", code, str(env["client"].app.state.jobs.db_path)], check=True, timeout=10)
+
+
+def test_disconnect_during_purge(env, monkeypatch):
+    from reeldeal import cleanup
+    new, q, jid = swapped(env, "Movie.mkv")
+
+    def disconnect(path):
+        new.unlink()
+        return swap.fingerprint(path)
+
+    monkeypatch.setattr(cleanup, "fingerprint", disconnect)
+    r = env["client"].post("/api/cleanup/quarantine/delete", json={"paths": [str(q)], "confirm": "DELETE"}, headers=H)
+    assert r.json()["refused"] and q.exists()
+    with env["conn"]() as c:
+        assert db.job_get(c, jid)["undo"]
+
+
+def test_retired_file_id_not_reused(env):
+    with env["conn"]() as c:
+        old = add_file(c, write(env["lib"] / "a.mkv", 10))
+        db.delete_file(c, old)
+        assert add_file(c, write(env["lib"] / "b.mkv", 10)) > old
+
+
+def test_pending_journal_blocks_new_id(env):
+    from reeldeal.jobs import JobError
+    new, q, jid = swapped(env, "movie.mkv")
+    runner = env["client"].app.state.jobs
+    with env["conn"]() as c:
+        old = db.job_get(c, jid)["file_id"]
+        failed = add_job(c, old, state="failed")
+        db.job_update(c, failed, journal={"original": str(new)})
+        db.delete_file(c, old)
+        fresh = add_file(c, new)
+        assert fresh != old
+    with pytest.raises(JobError, match="recovery"):
+        runner.submit(fresh, "free-fix")
+    r = env["client"].post("/api/cleanup/quarantine/delete", json={"paths": [str(q)], "confirm": "DELETE"}, headers=H)
+    assert r.json()["refused"] and q.exists()
+
+
+def test_denied_duplicate_move_removes_unused_hold(env, monkeypatch):
+    big, small, (_, small_id, _) = dupes(env)
+    with env["conn"]() as c:
+        add_file(c, write(small, 3000))
+
+    def deny(*args):
+        raise PermissionError()
+
+    monkeypatch.setattr(os, "rename", deny)
+    result = env["client"].post("/api/cleanup/duplicates/delete",
+                                json={"file_id": small_id, "confirm": "DELETE"}, headers=H)
+    assert result.status_code == 409 and small.exists() and big.exists()
+    with env["conn"]() as c:
+        assert not c.execute("SELECT * FROM duplicate_holds").fetchall()

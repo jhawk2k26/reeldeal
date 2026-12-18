@@ -18,6 +18,9 @@ HDR sources are scored on PQ, which VMAF isn't calibrated for: their numbers are
 from __future__ import annotations
 
 import json
+import math
+import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -108,11 +111,11 @@ def project_size(media: dict, video_bps: float, add_dd: bool, opts: Options | No
 def cache_key(vargs: list[str], windows: list[dict]) -> str:
     """Everything besides the file and CQ that changes a sample's score: encoder args and where the windows are."""
     import hashlib
-    blob = json.dumps([vargs, [round(w["start"], 2) for w in windows], SEGMENT_SEC])
+    blob = json.dumps(["validated-v2", vargs, [round(w["start"], 2) for w in windows], SEGMENT_SEC])
     return hashlib.sha256(blob.encode()).hexdigest()[:16]
 
 
-def vmaf_filter(log_name: str, ref_filter: str | None = None) -> str:
+def vmaf_filter(log_name: str, ref_filter: str | None = None, *, threads: int = 16) -> str:
     # two levels of escaping: the filtergraph eats one backslash, libvmaf's model list needs the other
     models = r"version=vmaf_v0.6.1\\:name=vmaf|version=vmaf_4k_v0.6.1\\:name=vmaf_4k"
     # Pair frames by their number, not their timestamps: MKV's 1 ms clock rounds 23.976 fps differently
@@ -122,18 +125,53 @@ def vmaf_filter(log_name: str, ref_filter: str | None = None) -> str:
     # not how much detail the downscale threw away (the UI says so).
     ref = f"{ref_filter}," if ref_filter else ""
     return (f"[0:v]format=yuv420p10le,setpts=N/(24*TB)[d];[1:v]{ref}format=yuv420p10le,setpts=N/(24*TB)[r];"
-            f"[d][r]libvmaf=model={models}:shortest=1:n_threads=16:log_fmt=json:log_path={log_name}")
+            f"[d][r]libvmaf=model={models}:shortest=1:n_threads={threads}:log_fmt=json:log_path={log_name}")
 
 
 def read_vmaf_log(path: Path) -> dict[str, list[float]]:
     data = json.loads(path.read_text(encoding="utf-8"))
     out: dict[str, list[float]] = {"vmaf": [], "vmaf_4k": []}
-    for fr in data.get("frames") or []:
-        m = fr.get("metrics") or {}
-        for k in out:
-            if k in m:
-                out[k].append(float(m[k]))
+    frames = data["frames"]
+    if not isinstance(frames, list) or not frames:
+        raise ValueError("No VMAF frames")
+    for index, frame in enumerate(frames):
+        if frame["frameNum"] != index:
+            raise ValueError("Missing VMAF frame")
+        for key in out:
+            value = frame["metrics"][key]
+            if type(value) not in (int, float) or not math.isfinite(value):
+                raise ValueError("Invalid VMAF metric")
+            out[key].append(float(value))
     return out
+
+
+def score_window(ffmpeg, enc, ref, work, log, vf=None, ctx=None):
+    """Use the same bounded retry in queued samples and standalone calibration."""
+    inputs = [ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-i", str(enc), "-i", str(ref)]
+    # A previous run may have left valid-looking JSON in a reused work folder.
+    with tempfile.TemporaryDirectory(dir=work, prefix="score-") as folder:
+        for threads in (16, 1):
+            name = Path(folder).name + "/" + (log if threads == 16 else "retry_" + log)
+            cmd = [*inputs, "-lavfi", vmaf_filter(name, vf, threads=threads), "-f", "null", "-"]
+            if ctx is None:
+                proc = subprocess.run(cmd, cwd=work, capture_output=True, text=True, timeout=1800,
+                                      encoding="utf-8", errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                rc, err = proc.returncode, proc.stderr
+            else:
+                rc, err = ctx.runner.run_child(ctx, cmd, 1800)
+                if ctx.cancelled.is_set():
+                    raise JobError("cancelled")
+            if threads == 16 and (rc & 0xffffffff) == 0xC0000008:
+                continue
+            try:
+                if rc:
+                    raise ValueError((err.strip().splitlines() or [f"exit code {rc}"])[-1])
+                return read_vmaf_log(work / name)
+            except (OSError, KeyError, TypeError, ValueError, OverflowError) as exc:
+                message = f"Scoring a sample failed: {exc}"[:400]
+                if ctx is None:
+                    raise RuntimeError(message) from exc
+                raise JobError(message, retryable=True) from exc
 
 
 class Sampler:
@@ -167,11 +205,18 @@ class Sampler:
 
     def run(self, ctx: Ctx, cmd: list[str], timeout: float, what: str) -> None:
         rc, err = ctx.runner.run_child(ctx, cmd, timeout)
+        self._check_exit(ctx, rc, err, what)
+
+    @staticmethod
+    def _check_exit(ctx: Ctx, rc: int, err: str, what: str) -> None:
         if ctx.cancelled.is_set():
             raise JobError("cancelled")
         if rc != 0:
             last = (err.strip().splitlines() or [f"exit code {rc}"])[-1]
             raise JobError(f"{what} failed: {last}"[:400], retryable=True)
+
+    def _score(self, enc: Path, ref: Path, log: str) -> dict[str, list[float]]:
+        return score_window(self.ffmpeg, enc, ref, self.ctx.work, log, self.vf, self.ctx)
 
     def progress(self, frac: float) -> None:
         db.job_update(self.ctx.runner._conn, self.ctx.job["id"], progress=round(min(0.99, frac), 3))
@@ -220,9 +265,7 @@ class Sampler:
                                 "-map", "0:v:0", *encoders.video_args(self.enc, cq, self.opts, self.v, self.hdr10), *vf,
                                 "-an", "-sn", str(enc)], 900 * (6 if self.enc.lane == "cpu" else 1), "Encoding a sample")
             log = f"vmaf{i}_{cq:g}.json"
-            self.run(self.ctx, [self.ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-i", str(enc), "-i", str(w["path"]),
-                                "-lavfi", vmaf_filter(log, self.vf), "-f", "null", "-"], 1800, "Scoring a sample")
-            got = read_vmaf_log(self.ctx.work / log)
+            got = self._score(enc, w["path"], log)
             size = enc.stat().st_size
             enc_bytes += size
             enc_secs += w["duration"]

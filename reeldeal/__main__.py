@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -69,11 +70,29 @@ def headless_scan(paths: list[str]) -> int:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(prog="reeldeal", description=f"ReelDeal {__version__}")
+    ap = argparse.ArgumentParser(allow_abbrev=False, prog="reeldeal", description=f"ReelDeal {__version__}")
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--no-window", action="store_true", help="don't open a window")
     ap.add_argument("--scan", nargs="+", metavar="PATH", help="scan these folders/drives without the UI, then exit")
+    options = ap.add_mutually_exclusive_group()
+    options.add_argument("--check-update", action="store_true", help="check for updates and exit")
+    options.add_argument("--upgrade", action="store_true", help="back up and fast-forward clean main")
     args = ap.parse_args()
+
+    from . import config, update
+    data = config.data_dir().resolve()
+    try:
+        with update.session(update.ROOT, args.upgrade), update.session(data, args.upgrade):
+            if args.check_update or args.upgrade:
+                update.run(data, args.upgrade)
+                return 0
+            return launch(args)
+    except (RuntimeError, OSError, sqlite3.Error, subprocess.CalledProcessError) as exc:
+        print(f"ReelDeal stopped: {exc}", file=sys.stderr)
+        return 1
+
+
+def launch(args) -> int:
 
     if args.scan:
         return headless_scan(args.scan)
@@ -89,7 +108,12 @@ def main() -> int:
 
     from .web.server import create_app
 
-    app = create_app()
+    from .jobs import JobError
+    try:
+        app = create_app()
+    except JobError as exc:
+        print(str(exc))
+        return 1
     if not args.no_window:
         threading.Timer(1.5, open_window, args=(url,)).start()
     print(f"ReelDeal {__version__} running at {url}  (Ctrl+C to stop)")

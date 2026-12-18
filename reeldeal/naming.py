@@ -159,4 +159,4 @@ def is_incomplete(name: str) -> bool:
 
 def is_video(name: str) -> bool:
     lower = name.lower()
-    return any(lower.endswith(ext) for ext in VIDEO_EXTS)
+    return any(lower.endswith(ext) and not lower.endswith(".reeldeal-tmp" + ext) for ext in VIDEO_EXTS)

@@ -28,8 +28,8 @@ sys.path.insert(0, str(ROOT))
 
 from reeldeal import tools  # noqa: E402
 from reeldeal.probe import normalize  # noqa: E402
-from reeldeal.sample import (P5_MARGIN, SEGMENT_SEC, read_vmaf_log, score_frames, segment_starts,  # noqa: E402
-                             video_args, vmaf_filter)
+from reeldeal.sample import (P5_MARGIN, SEGMENT_SEC, score_window, score_frames, segment_starts,  # noqa: E402
+                             video_args)
 
 FIXTURES = ROOT / "tests" / "fixtures"
 SKIP = {"goonies_broken"}
@@ -113,10 +113,8 @@ def main() -> int:
                          *video_args(cq, hdr10), "-an", str(enc)])
                     enc_t += time.time() - t
                     t = time.time()
-                    run([ff, "-hide_banner", "-nostdin", "-v", "error", "-i", str(enc), "-i", str(p), "-lavfi",
-                         vmaf_filter(f"v{i}.json"), "-f", "null", "-"], cwd=work)
+                    frames += score_window(ff, enc, p, work, f"v{i}.json")[model]
                     vmaf_t += time.time() - t
-                    frames += read_vmaf_log(work / f"v{i}.json")[model]
                     size += enc.stat().st_size
                     secs += dur
                     enc.unlink()

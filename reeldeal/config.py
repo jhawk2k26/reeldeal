@@ -31,7 +31,7 @@ DEFAULT_SETTINGS = {
     # Fix/encode jobs. An empty work_dir means <data folder>\work (a local disk: never encode over Wi-Fi).
     # max_attempts: runs per job before it stays failed (auto-retry with backoff); keep_resume_days: how long a
     # failed shrink's finished chunks are kept for Retry to resume from.
-    "jobs": {"work_dir": "", "quarantine_name": ".reeldeal-quarantine", "remux_lanes": 2, "encode_lanes": 1,
+    "jobs": {"work_dir": "", "quarantine_name": ".reeldeal-quarantine", "duplicate_retention_days": 30, "remux_lanes": 2, "encode_lanes": 1,
              "cpu_lanes": 1, "max_attempts": 3, "keep_resume_days": 7},
     # Optional (2.10): with a token, ReelDeal asks Plex to rescan a folder right after a swap.
     "plex": {"url": "http://127.0.0.1:32400", "token": ""},

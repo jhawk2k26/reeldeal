@@ -4,6 +4,8 @@ a rescan only re-probes files whose size or modified time changed."""
 from __future__ import annotations
 
 import os
+import re
+from contextlib import closing
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -14,7 +16,7 @@ from . import db, footage, naming, tools
 from .analysis import analyze
 from .analysis.summary import hdr_label
 from .probe import PROBE_VERSION, mark_zero_fill, normalize, plex_audio_choice, zero_fill
-from .sources import path_under, to_display
+from .sources import path_under, resolve, to_display
 
 FOOTAGE_MIN_BYTES = 1024 * 1024  # short drone clips are often under the 20 MB movie floor
 ANALYSIS_VERSION = 7  # bump when analysis or naming rules change; rows get re-analyzed on startup
@@ -142,12 +144,14 @@ class Scanner:
             self.state.errors += 1
             self.state.recent_errors = (self.state.recent_errors + [{"path": where, "error": what}])[-50:]
 
-    def _walk(self, root: str, excludes: set[str], min_bytes: int, walk_errors: list):
+    def _walk(self, root: str, excludes: set[str], min_bytes: int, walk_errors: list, *, watching=False):
         stack = [root]
         while stack:
-            if self._cancel.is_set():
+            if self._cancel.is_set() or (watching and not self.settings.data.get('watch')):
                 return
             folder = stack.pop()
+            if watching and (any(path_under(folder, w) for w in self.watch_work) or os.path.isjunction(folder)):
+                continue
             try:
                 it = os.scandir(folder)
             except OSError as e:
@@ -293,6 +297,59 @@ class Scanner:
                 s = self.state
             db.scan_finished(conn, scan_id, s.found, s.probed, s.errors, self._cancel.is_set())
             conn.close()
+
+
+class FolderMonitor(Scanner):
+    """Discover new videos only. Never prune the catalog or trigger an encode."""
+    def __init__(self, db_path, settings):
+        super().__init__(db_path, settings)
+        self.pending = {}
+        self.revision = 0
+
+    def poll(self):
+        if not self.settings.data.get("watch"):
+            self.pending.clear()
+            return
+        previous, self.pending = self.pending, {}
+        cfg = self.settings["scan"]
+        jobs = self.settings["jobs"]
+        work = str(Path(jobs.get("work_dir") or self.db_path.parent / "work").absolute())
+        self.watch_work = {work, resolve(work)["path"]}
+        internal = {(jobs.get("quarantine_name") or "").strip().lower(), ".reeldeal-quarantine",
+                    "reeldeal test clips"}
+        excludes = internal | {e.lower() for e in cfg.get("exclude") or []}
+        minimum = int(cfg.get("min_size_mb", 20)) * 1024 * 1024
+        with closing(db.connect(self.db_path, init=False)) as conn:
+            known = {os.path.normcase(r[0]) for r in conn.execute("SELECT path FROM files")}
+            for src in [dict(s) for s in self.settings["sources"]]:
+                root = src["path"]
+                if not src.get("enabled", True) or any(part.lower() in internal for part in Path(root).parts):
+                    continue
+                floor = min(minimum, FOOTAGE_MIN_BYTES) if footage.is_footage(src) else minimum
+                for path, size, mtime, partial in self._walk(root, excludes, floor, [], watching=True):
+                    if self._cancel.is_set() or not self.settings.data.get("watch"):
+                        return
+                    name = os.path.basename(path).lower()
+                    if (partial or not size or os.path.normcase(path) in known or name.startswith(".")
+                            or re.search(r"(?:^|[._ -])(?:partial|part|tmp|temp|download|crdownload|reeldeal-.*)\.", name)):
+                        continue
+                    stamp = (size, mtime)
+                    if previous.get(path) != stamp or time.time() - mtime < 60:
+                        self.pending[path] = stamp
+                        continue
+                    try:
+                        rec = self._probe(src, path, size, mtime)
+                        st = os.stat(tools.long_path(path))
+                    except OSError:
+                        continue
+                    if rec["status"] != "ok" or (st.st_size, st.st_mtime) != stamp:
+                        continue
+                    with self.settings._lock:
+                        if (not self._cancel.is_set() and self.settings.data.get("watch")
+                                and src in self.settings["sources"] and src.get("enabled", True)):
+                            db.upsert(conn, rec, only_new=True)
+                            known.add(os.path.normcase(path))
+                            self.revision += 1
 
 
 def _source_display(display_path: str, settings) -> str | None:

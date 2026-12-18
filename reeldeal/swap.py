@@ -172,7 +172,7 @@ def sha256_file(path: Path, cancelled=None) -> str:
 def copy_hashed(src: Path, dst: Path, cancelled=None) -> str:
     """Copy src -> dst, hashing what was read. Returns the SHA-256 of src."""
     h = hashlib.sha256()
-    with open(tools.long_path(str(src)), "rb") as fi, open(tools.long_path(str(dst)), "wb") as fo:
+    with open(tools.long_path(str(src)), "rb") as fi, open(tools.long_path(str(dst)), "xb") as fo:
         while chunk := fi.read(CHUNK):
             if cancelled is not None and cancelled.is_set():
                 raise JobError("cancelled")
@@ -180,23 +180,36 @@ def copy_hashed(src: Path, dst: Path, cancelled=None) -> str:
             fo.write(chunk)
         fo.flush()
         os.fsync(fo.fileno())
+        created = os.fstat(fo.fileno())
+    if not created.st_ino or not os.path.samestat(created, dst.lstat()):
+        raise JobError("The copied file changed. Review both copies.", 409)
     return h.hexdigest()
 
 
-def fingerprint(path: Path, edge: int = 16 * 1024 * 1024) -> dict:
-    """A quick identity check for a big original: size, mtime and a hash of its first and last 16 MB.
+def snapshot(path):
+    """Detect replacement, edits or disconnects while the other file is being hashed."""
+    import stat
+    st = Path(path).lstat()
+    if not stat.S_ISREG(st.st_mode) or not st.st_size:
+        raise JobError("Cannot verify a nonregular or empty file.", 409)
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
 
-    A full SHA-256 of an 80 GB remux over Wi-Fi takes ~25 minutes, and the original is only renamed
-    (never rewritten), so this is enough to notice if something else replaced it."""
-    lp = tools.long_path(str(path))
-    st = os.stat(lp)
-    h = hashlib.sha256()
-    with open(lp, "rb") as f:
-        h.update(f.read(edge))
-        if st.st_size > 2 * edge:
-            f.seek(-edge, os.SEEK_END)
-            h.update(f.read(edge))
-    return {"size": st.st_size, "mtime": st.st_mtime, "edges_sha256": h.hexdigest()}
+
+def check_snapshot(path, expected):
+    if snapshot(path) != expected:
+        raise JobError("A file changed during verification. Review both copies.", 409)
+
+
+def fingerprint(path: Path, cancelled=None) -> dict:
+    """Require a stable, complete original, including bytes outside the old edge samples."""
+    if path.is_symlink() or not path.is_file():
+        raise JobError("Cannot identify a regular original file.", 409)
+    st = path.stat()
+    digest = sha256_file(path, cancelled)
+    end = path.stat()
+    if not st.st_size or (st.st_size, st.st_mtime_ns, st.st_ino) != (end.st_size, end.st_mtime_ns, end.st_ino):
+        raise JobError("The original changed during verification.", 409)
+    return {"size": st.st_size, "mtime": st.st_mtime, "sha256": digest}
 
 
 def tmp_path_for(original: Path) -> Path:
@@ -215,6 +228,8 @@ def unique(path: Path) -> Path:
 
 def quarantine_root(source_root: str, name: str) -> Path:
     q = Path(source_root) / name
+    if Path(name).name != name or name in ("", ".", "..") or q.resolve() != Path(source_root).resolve() / name:
+        raise JobError("Check the quarantine folder. It must be directly inside the source.", 409)
     q.mkdir(parents=True, exist_ok=True)
     marker = q / PLEXIGNORE
     if not marker.exists():
@@ -226,48 +241,55 @@ def quarantine_path(original: Path, source_root: str, name: str) -> Path:
     root = Path(source_root)
     try:
         rel = original.relative_to(root)
-    except ValueError:  # not under the root (shouldn't happen): keep just the name
-        rel = Path(original.name)
-    return unique(quarantine_root(source_root, name) / rel)
+    except ValueError:
+        raise JobError("The original is outside its source.", 409) from None
+    folder = quarantine_root(source_root, name)
+    if ".." in rel.parts or (folder / rel).resolve() != folder.resolve() / rel:
+        raise JobError("Check the quarantine path for redirected folders.", 409)
+    return unique(folder / rel)
 
 
 def stage_copy(ctx: Ctx, out_path: Path, original: Path) -> dict:
     """Step 3: put the verified output next to the original as .reeldeal-tmp, byte-checked."""
     tmp = tmp_path_for(original)
-    if tmp.exists():
-        tmp.unlink()  # our own leftover from a crash
-    try:
-        local_sha = copy_hashed(out_path, tmp, ctx.cancelled)
-        if tmp.stat().st_size != out_path.stat().st_size:
-            raise JobError("The copy next to the original came out the wrong size. The original was not touched.", retryable=True)
-        if sha256_file(tmp, ctx.cancelled) != local_sha:
-            raise JobError("The copy next to the original doesn't match (SHA-256). The original was not touched.", retryable=True)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
-    return {"tmp": tmp, "sha256": local_sha, "size": out_path.stat().st_size}
+    if os.path.lexists(tmp):
+        raise JobError("A staging file already exists. Review it before retrying.", 409)
+    local_sha = copy_hashed(out_path, tmp, ctx.cancelled)
+    stamp = snapshot(tmp)
+    # Leave ambiguous or partial copies for review. Never unlink a path after
+    # a failed verification just because it has the expected staging name.
+    if tmp.stat().st_size != out_path.stat().st_size or sha256_file(tmp, ctx.cancelled) != local_sha:
+        raise JobError("Cannot verify the staged copy. Review it before retrying.", 409)
+    check_snapshot(tmp, stamp)
+    return {"tmp": tmp, "stamp": stamp, "sha256": local_sha, "size": out_path.stat().st_size}
 
 
 def swap_in(original: Path, tmp: Path, source_root: str, quarantine_name: str,
-            q: Path | None = None, before: dict | None = None) -> dict:
+            q: Path | None = None, before: dict | None = None, staged_stamp=None) -> dict:
     """Steps 4-5: two renames. If the second fails, the first is put back."""
     before = before or fingerprint(original)
-    q = q or quarantine_path(original, source_root, quarantine_name)
-    q.parent.mkdir(parents=True, exist_ok=True)
+    if q is None:
+        q = quarantine_path(original, source_root, quarantine_name)
+        q.parent.mkdir(parents=True, exist_ok=True)
+    staged_stamp = staged_stamp or snapshot(tmp)
+    check_snapshot(tmp, staged_stamp)
     try:
         os.rename(original, q)
     except OSError as e:
-        tmp.unlink(missing_ok=True)
+        check_snapshot(tmp, staged_stamp)
+        tmp.unlink()
         raise JobError(f"Couldn't move the original into quarantine ({e}); the original was not touched.", retryable=True) from e
     try:
+        check_snapshot(tmp, staged_stamp)
         os.rename(tmp, original)
-    except OSError as e:
+    except (OSError, JobError) as e:
         try:
             os.rename(q, original)  # put it back exactly where it was
         except OSError as re_err:
             raise JobError(f"Couldn't put the new file in place ({e}) AND couldn't restore the original ({re_err}). "
                            f"Your untouched original is safe in quarantine at: {q}") from e
-        tmp.unlink(missing_ok=True)
+        check_snapshot(tmp, staged_stamp)
+        tmp.unlink()
         raise JobError(f"Couldn't put the new file in place ({e}); the original is back where it was.", retryable=True) from e
     return {"quarantine": str(q), "original_fingerprint": before}
 
@@ -283,19 +305,42 @@ def safe_swap(ctx: Ctx, out_path: Path, expect: Expect) -> dict:
     # The original must still be the file we planned from (the job may have waited in the queue).
     from .safety import check_unchanged
     check_unchanged(file)
+    qname = (ctx.settings.data.get("jobs") or {}).get("quarantine_name") or ".reeldeal-quarantine"
+    q = quarantine_path(original, file["root"], qname)
+    q.parent.mkdir(parents=True, exist_ok=True)  # fail before staging or recording a swap
     staged = stage_copy(ctx, out_path, original)
     if ctx.cancelled.is_set():
+        check_snapshot(staged["tmp"], staged["stamp"])
         staged["tmp"].unlink(missing_ok=True)
         return {}
-    qname = (ctx.settings.data.get("jobs") or {}).get("quarantine_name") or ".reeldeal-quarantine"
-    # Journal first: if the app or PC dies between the two renames, the next start knows exactly what was where.
-    q = quarantine_path(original, file["root"], qname)
-    before = fingerprint(original)
+    original_stamp = snapshot(original)
+    try:
+        before = fingerprint(original, ctx.cancelled)
+    except (JobError, OSError):
+        check_snapshot(staged["tmp"], staged["stamp"])
+        staged["tmp"].unlink(missing_ok=True)
+        raise
+    check_snapshot(staged["tmp"], staged["stamp"])
+    if before != ctx.source_identity:
+        staged["tmp"].unlink(missing_ok=True)
+        raise JobError("The original changed during processing. Rescan first.", 409)
     journal = {"original": str(original), "tmp": str(staged["tmp"]), "quarantine": str(q), "new_sha256": staged["sha256"],
                "new_size": staged["size"], "original_fingerprint": before, "time": time.time()}
-    ctx.runner._update(ctx.job["id"], journal=journal)
-    ctx.set_state("swapping")
-    moved = swap_in(original, staged["tmp"], file["root"], qname, q=q, before=before)
+    with ctx.runner._cond:
+        if ctx.cancelled.is_set():
+            check_snapshot(staged["tmp"], staged["stamp"])
+            staged["tmp"].unlink(missing_ok=True)
+            return {}
+        ctx.runner._update(ctx.job["id"], journal=journal, state="swapping", stage=None)
+    check_snapshot(staged["tmp"], staged["stamp"])
+    check_snapshot(original, original_stamp)
+    try:
+        moved = swap_in(original, staged["tmp"], file["root"], qname, q=q, before=before, staged_stamp=staged["stamp"])
+    except JobError:
+        # A verified rollback is a normal failed attempt. Preserve the journal on any doubt.
+        if not os.path.lexists(q) and fingerprint(original) == before:
+            ctx.runner._update(ctx.job["id"], journal=None, state="verifying")
+        raise
     undo = {"original": str(original), "quarantine": moved["quarantine"], "new_sha256": staged["sha256"],
             "new_size": staged["size"], "original_fingerprint": moved["original_fingerprint"], "time": time.time()}
     rescan_warning = None
@@ -316,35 +361,46 @@ def reconcile(journal: dict) -> tuple[str, dict | None, str]:
       completed   - both renames happened; the job is done and Undo works
       unknown     - the files don't match the journal; nothing is touched and the note says where everything is
     """
-    if not journal.get("original"):
+    if not all(journal.get(k) for k in ("original", "tmp", "quarantine", "new_sha256", "new_size", "original_fingerprint")):
         return "unknown", None, ("The app stopped while swapping files and there's no record of which ones. Check that "
                                  "the movie is in its folder (or in the quarantine folder) before running anything on it.")
     original, tmp, q = Path(journal["original"]), Path(journal["tmp"]), Path(journal["quarantine"])
-    o, t, qq = original.exists(), tmp.exists(), q.exists()
     where = f"original spot: {original}; quarantine: {q}; staged copy: {tmp}"
-    want = journal.get("original_fingerprint") or {}
+    want = journal["original_fingerprint"]
 
-    def is_original(path: Path) -> bool:
+    def present(path):
         try:
-            fp = fingerprint(path)
-        except OSError:
+            path.lstat()
+        except FileNotFoundError:
             return False
-        return fp["size"] == want.get("size") and fp["edges_sha256"] == want.get("edges_sha256")
+        return True
 
-    if o and not qq and is_original(original):
+    def output(path):
+        return path.stat().st_size == journal["new_size"] and sha256_file(path) == journal["new_sha256"]
+
+    o, t, qq = map(present, (original, tmp, q))
+    if any(p.is_symlink() or not p.is_file() for p, exists in ((original, o), (q, qq), (tmp, t)) if exists):
+        return "unknown", None, f"Unexpected file type. Check {where}."
+    stamps = {p: snapshot(p) for p, exists in ((original, o), (tmp, t), (q, qq)) if exists}
+    if t and not output(tmp):
+        return "unknown", None, f"Staged file changed. Check {where}."
+    if o and not qq and fingerprint(original) == want:
         if t:
-            tmp.unlink(missing_ok=True)
+            check_snapshot(original, stamps[original])
+            check_snapshot(tmp, stamps[tmp])
+            tmp.unlink()
         return "untouched", None, "the original was never moved"
-    if not o and qq and is_original(q):
+    if not o and qq and fingerprint(q) == want:
+        check_snapshot(q, stamps[q])
         os.rename(q, original)
-        tmp.unlink(missing_ok=True)
+        if t:
+            check_snapshot(tmp, stamps[tmp])
+            tmp.unlink()
         return "rolled_back", None, "the original was moved back from quarantine"
-    if o and qq and not t and is_original(q):
-        try:
-            size_ok = original.stat().st_size == journal.get("new_size")
-        except OSError:
-            size_ok = False
-        if size_ok:
+    if o and qq and not t and fingerprint(q) == want:
+        if output(original):
+            check_snapshot(q, stamps[q])
+            check_snapshot(original, stamps[original])
             undo = {k: journal[k] for k in ("original", "quarantine", "new_sha256", "new_size", "original_fingerprint")}
             undo["time"] = journal.get("time") or time.time()
             return "completed", undo, "The app stopped right after the swap; it had finished. Undo works as normal."
@@ -357,16 +413,23 @@ def undo_swap(undo: dict) -> dict:
     original, q = Path(undo["original"]), Path(undo["quarantine"])
     if not q.exists():
         raise JobError(f"The original isn't in quarantine any more ({q}). Nothing was changed.", 409)
+    q_stamp = snapshot(q)
     fp = fingerprint(q)
     want = undo.get("original_fingerprint") or {}
-    if want and (fp["size"] != want.get("size") or fp["edges_sha256"] != want.get("edges_sha256")):
+    if fp != want:
         raise JobError("The file in quarantine isn't the original ReelDeal put there. Nothing was changed.", 409)
     undone = None
     if original.exists():
+        output_stamp = snapshot(original)
         if original.stat().st_size != undo.get("new_size"):
             raise JobError("The video at the original's spot has changed since the swap (a different size). "
                            "Nothing was changed; sort it out by hand.", 409)
+        if original.is_symlink() or not undo.get("new_sha256") or sha256_file(original) != undo["new_sha256"]:
+            raise JobError("The video at the original's spot isn't the one ReelDeal made (contents differ). "
+                           "Nothing was changed; sort it out by hand.", 409)
         undone = unique(q.with_name(f"{original.stem}.reeldeal-undone{original.suffix}"))
+        check_snapshot(q, q_stamp)
+        check_snapshot(original, output_stamp)
         os.rename(original, undone)
     try:
         os.rename(q, original)
@@ -383,7 +446,10 @@ def undo_swap(undo: dict) -> dict:
 
 def undo_job(job: dict, runner) -> dict:
     out = undo_swap(job["undo"])
-    runner.rescan(job["undo"]["original"])
+    try:
+        runner.rescan(job["undo"]["original"])
+    except Exception:
+        out["warning"] = "Restored. Rescan the library to refresh details."
     return out
 
 

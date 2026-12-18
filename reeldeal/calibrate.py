@@ -37,7 +37,7 @@ from pathlib import Path
 
 from . import config, encoders, tools
 from .encoders import ENCODERS, Options
-from .sample import percentile, read_vmaf_log, segment_starts, vmaf_filter
+from .sample import percentile, score_window, segment_starts
 
 FIXTURES = config.PROJECT_DIR / "tests" / "fixtures"
 WINDOWS = 4
@@ -183,12 +183,8 @@ def measure(ffmpeg: str, f: dict, wins: list[Path], enc_id: str, q: int, work: P
         media_secs += dur
         bits += out.stat().st_size * 8
         name = f"v_{enc_id}_{q}_{i}.json"
-        run([ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-i", str(out), "-i", str(w), "-lavfi", vmaf_filter(name),
-             "-f", "null", "-"], 1800, cwd=work)
-        got = read_vmaf_log(work / name)
-        frames += got.get(model) or got["vmaf"]
+        frames += score_window(ffmpeg, out, w, work, name)[model]
         out.unlink(missing_ok=True)
-        (work / name).unlink(missing_ok=True)
     return {"key": f["key"], "encoder": enc_id, "speed": "balanced", "q": q, "video_bps": bits / media_secs if media_secs else 0,
             "mean": round(statistics.fmean(frames), 3) if frames else None, "p5": round(percentile(frames, 5), 3),
             "frames": len(frames), "model": model, "enc_seconds": round(enc_secs, 2), "media_seconds": round(media_secs, 2),

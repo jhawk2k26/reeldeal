@@ -25,7 +25,8 @@ def _norm(p: str) -> str:
 
 
 def _request(url: str, token: str, method: str = "GET"):
-    req = urllib.request.Request(url, method=method, headers={"X-Plex-Token": token, "Accept": "application/json"})
+    req = urllib.request.Request(url, method=method, headers={"Accept": "application/json"})
+    req.add_unredirected_header("X-Plex-Token", token)
     with urllib.request.urlopen(req, timeout=TIMEOUT) as r:  # noqa: S310 - a local URL from settings
         body = r.read()
     return json.loads(body) if body.strip().startswith(b"{") else None
@@ -38,6 +39,25 @@ def _why(e: Exception) -> str:
     if isinstance(e, urllib.error.URLError):
         return "Plex isn't answering at that address. Is Plex Media Server running?"
     return "Couldn't talk to Plex."
+
+
+def playback(cfg: dict) -> str:
+    """Only a confirmed idle server releases the playback hold."""
+    try:
+        base = (cfg.get("url") or DEFAULT_URL).rstrip("/")
+        container = _request(f"{base}/status/sessions", cfg["token"])["MediaContainer"]
+        items = container.get("Metadata", [])
+        if not isinstance(items, list) or container.get("size", len(items) if items else None) != len(items):
+            return "unavailable"
+        for item in items:
+            state = item["Player"]["state"]
+            if state in ("playing", "buffering"):
+                return "playing"
+            if state not in ("paused", "stopped"):
+                return "unavailable"
+        return "idle"
+    except Exception:
+        return "unavailable"
 
 
 def sections(base: str, token: str) -> list[dict]:

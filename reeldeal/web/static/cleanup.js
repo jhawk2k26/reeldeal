@@ -9,12 +9,13 @@ let busy = false;
 
 export function setup(helpers) { h = helpers; }
 
-const canPick = (it) => !(it.linked && !it.replacement_exists);
+const canPick = (it) => it.duplicate ? it.retain_until <= Date.now() / 1000 : it.linked && it.replacement_exists;
 
 function qStatus(it) {
   const { chip } = h;
+  if (it.duplicate) return chip("info", canPick(it) ? "Held duplicate" : "Protected until " + new Date(it.retain_until * 1000).toLocaleString());
   if (it.undone_copy) return chip("info", "a new version you undid");
-  if (it.linked && it.replacement_exists) return chip("ok", "replaced by the new file ✓");
+  if (it.linked && it.replacement_exists) return chip("ok", "replacement present");
   if (it.linked) return chip("bad", "the new file is missing - this may be your only copy");
   return chip("warn", "no record of what replaced this");
 }
@@ -22,18 +23,18 @@ function qStatus(it) {
 function quarantineCard() {
   const { esc, fmtSize, ago } = h;
   const intro = `<p class="muted">When ReelDeal fixes or shrinks a file, it moves the original here instead of deleting it.
-    The new versions are already in place - these are only kept so you can undo.</p>`;
-  if (!Q.items.length) return `<div class="glass card"><h2>Swapped-out originals</h2>${intro}<div class="empty">Nothing in quarantine.</div></div>`;
+    Held duplicates can be restored to their original paths. Permanent deletion requires a verified surviving copy.</p>`;
+  if (!Q.items.length) return `<div class="glass card"><h2>Quarantine</h2>${intro}<div class="empty">Nothing in quarantine.</div></div>`;
   const rows = Q.items.map((it, i) => {
     const ok = canPick(it);
     return `<tr${ok ? "" : ' class="cu-locked"'}>
       <td><input type="checkbox" class="cu-pick" data-i="${i}"${ok ? "" : " disabled"} aria-label="Select"></td>
-      <td><div class="t-title">${esc(it.title || it.display)}</div><div class="t-path" title="${esc(it.path)}">${esc(it.display || it.path)}</div></td>
+      <td><div class="t-title">${esc(it.restore_to || it.title || it.display)}</div><div class="t-path" title="${esc(it.path)}">${esc(it.display || it.path)}</div></td>
       <td class="num">${esc(fmtSize(it.size))}</td>
       <td class="nowrap dim">${esc(ago(it.mtime))}</td>
-      <td>${qStatus(it)}</td></tr>`;
+      <td>${qStatus(it)}${it.duplicate ? ` <button class="btn small" data-restore="${i}">Restore</button>` : ""}</td></tr>`;
   }).join("");
-  return `<div class="glass card"><h2>Swapped-out originals</h2>${intro}
+  return `<div class="glass card"><h2>Quarantine</h2>${intro}
     <table class="lib cu-table"><thead><tr>
       <th><input type="checkbox" id="cu-all" aria-label="Select all"></th><th>File</th><th class="num">Size</th><th>Age</th><th>Status</th>
     </tr></thead><tbody>${rows}</tbody></table>
@@ -49,18 +50,21 @@ function fileInfo(f) {
 
 function dupCard() {
   const { esc, fmtSize, chip } = h;
-  const intro = `<p class="muted">The same movie stored more than once. Keep the copy you like best and delete the rest.</p>`;
+  const intro = `<p class="muted">Review possible matches. Only identical files can move to quarantine. Verification may take several minutes.</p>`;
   if (!D.groups.length) return `<div class="glass card section"><h2>Duplicate movies</h2>${intro}<div class="empty">No movie appears twice.</div></div>`;
   const groups = D.groups.map((g) => {
     const live = g.files.filter((f) => f.exists).length;
     const files = g.files.map((f) => {
-      const last = f.exists && live <= 1;
-      const why = f.busy ? "A job is using this file right now" : last ? "This is the only copy left" : "";
+      const last = !f.exists || live <= 1 || !g.files.some(x => f.matches.includes(x.id) && x.exists && !x.busy);
+      const why = f.busy ? "A job is using this file right now" : last ? "No available match with compatible metadata and size" : "";
       return `<div class="cu-file${f.exists ? "" : " cu-missing"}">
         <div class="cu-size">${esc(fmtSize(f.size))}</div>
         <div class="cu-meta"><div>${fileInfo(f)}${f.exists ? "" : chip("bad", "missing on disk")}${f.busy ? chip("info", "in use") : ""}</div>
+          <div class="small muted">${f.matches.length ? "Possible match: same title, year, edition tags and size. Contents unverified." :
+            g.files.some(x => x.id !== f.id && x.size === f.size) ? "Low confidence: conflicting ID, runtime or fingerprint." :
+            "Low confidence: same title and year, different file sizes."}</div>
           <a href="#" class="t-path cu-open" data-cu-open="${esc(f.id)}" title="${esc(f.path)}">${esc(f.path)}</a></div>
-        <button class="btn danger small" data-cu-del="${esc(f.id)}"${f.busy || last ? ` disabled title="${esc(why)}"` : ""}>Delete this copy</button></div>`;
+        <button class="btn danger small" data-cu-del="${esc(f.id)}"${f.busy || last ? ` disabled title="${esc(why)}"` : ""}>Verify and quarantine</button></div>`;
     }).join("");
     return `<div class="cu-group"><div class="cu-gtitle">${esc(g.title)}${g.year ? ` <span class="dim">(${esc(g.year)})</span>` : ""}
       <span class="dim small">${g.files.length} copies</span></div>${files}</div>`;
@@ -121,13 +125,13 @@ async function deleteQuarantine() {
   const sel = picked();
   if (!sel.length || busy) return;
   const total = sel.reduce((a, it) => a + (it.size || 0), 0);
-  const ok = await confirmDelete(`<p>These ${sel.length} original${sel.length === 1 ? "" : "s"} will be deleted:</p>
+  const ok = await confirmDelete(`<p>These ${sel.length} file${sel.length === 1 ? "" : "s"} will be deleted:</p>
     ${listHtml(sel.map((it) => [it.display || it.path, it.size]), "Total", total)}
     <p class="muted">Undo stops working for these fixes.</p>`);
   if (!ok) return;
   busy = true;
   try {
-    const r = await h.api("/api/cleanup/quarantine/delete", { method: "POST", body: { paths: sel.map((it) => it.path), confirm: "DELETE" } });
+    const r = await h.api("/api/cleanup/quarantine/delete", { method: "POST", timeout: 24 * 3600000, body: { paths: sel.map((it) => it.path), confirm: "DELETE" } });
     const refused = (r && r.refused) || [];
     let msg = `Freed ${h.fmtSize(r && r.freed)}`;
     if (refused.length) msg += ` - kept ${refused.length}: ${refused.map((x) => x.why).filter(Boolean).join("; ")}`;
@@ -141,17 +145,15 @@ async function deleteDuplicate(id) {
   const g = D.groups.find((x) => x.files.some((f) => String(f.id) === String(id)));
   if (!g) return;
   const gone = g.files.find((f) => String(f.id) === String(id));
-  const keep = g.files.filter((f) => f !== gone && f.exists);
   const { esc } = h;
-  const ok = await confirmDelete(`<p><b>${esc(g.title)}</b>${g.year ? ` (${esc(g.year)})` : ""}</p>
-    <h3>Deleted</h3>${listHtml([[gone.path, gone.size]], "Total", gone.size || 0)}
-    <h3 class="section">You keep</h3>${keep.length ? listHtml(keep.map((f) => [f.path, f.size]), "Kept", keep.reduce((a, f) => a + (f.size || 0), 0))
-      : `<p class="cu-warn">No other copy exists on disk.</p>`}`);
+  const ok = await h.ask(`<h2>Verify and quarantine?</h2>
+    <p>Move this file only if another copy has the same SHA-256. This frees no space until you delete it from quarantine.</p>
+    <p class="t-path">${esc(gone.path)}</p>`, "Verify and quarantine");
   if (!ok) return;
   busy = true;
   try {
-    const r = await h.api("/api/cleanup/duplicates/delete", { method: "POST", body: { file_id: gone.id, confirm: "DELETE" } });
-    h.toast(`Freed ${h.fmtSize(r && r.freed)}`);
+    const r = await h.api("/api/cleanup/duplicates/delete", { method: "POST", timeout: 24 * 3600000, body: { file_id: gone.id, confirm: "DELETE" } });
+    h.toast("Moved to quarantine. Restore it here at any time before deletion.");
   } catch (e) { h.toast(e.message, 8000); } finally { busy = false; }
   rerender();
 }
@@ -165,7 +167,17 @@ export function bind() {
     if (e.target.id === "cu-all") root.querySelectorAll(".cu-pick:not(:disabled)").forEach((c) => { c.checked = e.target.checked; });
     if (e.target.id === "cu-all" || e.target.classList.contains("cu-pick")) updateSel();
   });
-  root.addEventListener("click", (e) => {
+  root.addEventListener("click", async (e) => {
+    const restore = e.target.closest("[data-restore]");
+    if (restore && !busy) {
+      busy = true;
+      try {
+        const r = await h.api("/api/cleanup/duplicates/restore", { method: "POST", timeout: 24 * 3600000, body: { path: Q.items[+restore.dataset.restore].path } });
+        h.toast(r.warning || "Duplicate restored.");
+        await rerender();
+      } catch (err) { h.toast(err.message, 8000); } finally { busy = false; }
+      return;
+    }
     const del = e.target.closest("[data-cu-del]"), open = e.target.closest("[data-cu-open]");
     if (e.target.closest("#cu-qdel")) deleteQuarantine();
     else if (del && !del.disabled) deleteDuplicate(del.dataset.cuDel);

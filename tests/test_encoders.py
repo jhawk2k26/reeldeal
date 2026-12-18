@@ -353,7 +353,8 @@ _FF = _sh.which("ffmpeg")
 
 
 def _enc_available(name):
-    return bool(_FF) and f" {name} " in _sp.run([_FF, "-hide_banner", "-encoders"], capture_output=True, text=True).stdout
+    from reeldeal.web.encode_api import capabilities
+    return bool(_FF) and capabilities().get(name, False)
 
 
 @pytest.mark.parametrize("codec,hw,ext,encname", [("hevc", "cpu", ".mkv", "libx265"), ("av1", "cpu", ".mp4", "libsvtav1"),

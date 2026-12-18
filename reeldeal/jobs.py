@@ -22,6 +22,8 @@ it ends. Nothing in here touches an original file; only a Plan's `finish` may, t
 from __future__ import annotations
 
 import json
+import re
+from datetime import datetime, timedelta
 import os
 import shutil
 import signal
@@ -30,7 +32,8 @@ import sys
 import threading
 import time
 from collections import deque
-from contextlib import contextmanager
+import sqlite3
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -78,6 +81,7 @@ class Ctx:
     settings: object
     runner: "JobRunner"
     cancelled: threading.Event = field(default_factory=threading.Event)
+    source_identity: dict | None = None
     space: dict = field(default_factory=dict)  # what the pre-flight check measured (bytes needed/free)
 
     def set_state(self, state: str) -> None:
@@ -144,6 +148,52 @@ def parse_progress(line: str, state: dict) -> bool:
     return False
 
 
+def check_idle(conn, path):
+    """A rescan can give the same path a new ID while an old journal still owns it."""
+    if not path:
+        return
+    rows = conn.execute("SELECT f.path, j.journal FROM jobs j LEFT JOIN files f ON f.id=j.file_id "
+                        "WHERE j.state IN ('queued','running','verifying','swapping') OR j.journal IS NOT NULL")
+    target = Path(path)
+    for current, raw in rows:
+        journal = json.loads(raw) if raw else {}
+        for candidate in (current, journal.get("original"), journal.get("tmp"), journal.get("quarantine")):
+            if not candidate:
+                continue
+            other = Path(candidate)
+            if target == other or (target.exists() and other.exists() and target.samefile(other)):
+                raise JobError("A job is using this file or awaiting recovery.", 409)
+
+
+@contextmanager
+def media_operation(conn):
+    """A separate SQLite writer lock spans commits and releases on process exit."""
+    path = conn.execute("PRAGMA database_list").fetchone()[2]
+    lock = sqlite3.connect(path + ".operations", timeout=0)
+    try:
+        try:
+            lock.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as exc:
+            raise JobError("Another media operation is in progress. Try again shortly.", 409) from exc
+        yield
+    finally:
+        lock.close()
+
+
+class Paused(Exception):
+    """Chunk writer stopped. The unfinished tail is discarded by prepare on resume."""
+
+
+def queue_policy(conn, now=None):
+    now = now or datetime.now()
+    p = dict(conn.execute("SELECT * FROM queue_policy WHERE singleton=1").fetchone())
+    start, end = p["start"], p["end"]
+    clock = now.strftime("%H:%M")
+    inside = not start or (start <= clock < end if start < end else clock >= start or clock < end)
+    override = now.timestamp() < (p["override_until"] or 0)
+    return {**p, "override": override, "closed": not inside and not override}
+
+
 class JobRunner:
     def __init__(self, db_path: Path, settings, data_dir: Path,
                  builders: dict[str, Builder] | None = None, undoers: dict[str, Undoer] | None = None):
@@ -166,8 +216,10 @@ class JobRunner:
         self._local = threading.local()  # one SQLite connection per thread (API, SSE, runner, each job)
         db.connect(db_path).close()      # make sure the jobs table exists
         self._cond = threading.Condition()
+        self._playback = (None, "checking", 0.0)
         self._running: dict[int, _Running] = {}
         self._undoing: set[int] = set()
+        self._undoing_files: set[int] = set()  # file ids with an undo in progress; submit refuses these
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -230,23 +282,48 @@ class JobRunner:
             got = None
         got = (got,) if isinstance(got, str) else tuple(got or ())
         got = tuple("gpu" if g == "encode" else g for g in got if g)
+        # Switching hybrid encoders invalidates the saved chunk manifest.
+        if job.get("resume") and job.get("lane") in got:
+            return (job["lane"],)
         return got or (default_lane_for(job),)
 
     # ------------------------------------------------------------ lifecycle
+    def _claim_queue(self):
+        """Keep a writer lock separate from library writes. Process exit releases it."""
+        lock = sqlite3.connect(str(Path(self.db_path).resolve()) + ".runner", timeout=0,
+                               check_same_thread=False)
+        try:
+            lock.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as exc:
+            lock.close()
+            if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY:
+                raise
+            raise JobError("Another ReelDeal runner is using this data folder. Close it first.", 409) from exc
+        return lock
+
     def start(self) -> None:
-        self.recover()
-        self._thread = threading.Thread(target=self._loop, name="reeldeal-jobs", daemon=True)
-        self._thread.start()
+        lock = self._claim_queue()
+        try:
+            self._recover()
+            self._thread = threading.Thread(target=self._loop, args=(lock,), name="reeldeal-jobs", daemon=True)
+            self._thread.start()
+        except BaseException:
+            lock.close()
+            raise
 
     def recover(self) -> int:
         """After a crash or close: queue interrupted jobs again, and finish or roll back a half-done swap."""
+        with closing(self._claim_queue()):
+            return self._recover()
+
+    def _recover(self) -> int:
         n = 0
         with self._session() as conn:
             for j in db.jobs_active(conn):
                 if j["state"] == "queued":
                     continue
                 n += 1
-                if j["state"] == "swapping":
+                if j["state"] == "swapping" or j.get("journal"):
                     self._reconcile_swap(j)
                     continue
                 self._requeue(j, "App closed while it was running; picking it up again.", restart=True)
@@ -279,6 +356,8 @@ class JobRunner:
             if orig and not Path(orig).parent.exists():
                 raise OSError(f"can't reach {Path(orig).parent}")
             outcome, undo, msg = reconcile(journal)
+        except JobError as e:
+            outcome, undo, msg = "unknown", None, str(e)
         except OSError as e:
             self._update(j["id"], stage="waiting for the drive",
                          error=f"The app stopped in the middle of swapping files and the drive isn't reachable ({e}). "
@@ -310,7 +389,7 @@ class JobRunner:
                     self._reconcile_swap(cur)
 
     def _requeue(self, job: dict, why: str, restart: bool = False, wait: float = 0) -> None:
-        fields = {"state": "queued", "error": why, "eta_sec": None, "speed": None, "stage": why,
+        fields = {"state": "queued", "journal": None, "error": why, "eta_sec": None, "speed": None, "stage": why,
                   "not_before": time.time() + wait if wait else None, "finished": None}
         if restart:
             fields["attempts"] = max(0, int(job.get("attempts") or 1) - 1)  # an app restart isn't the job's fault
@@ -338,7 +417,7 @@ class JobRunner:
             raise JobError(f"Unknown action '{action}'. Pick one of: {', '.join(ACTIONS)}.")
         if params is not None and not isinstance(params, dict):
             raise JobError("params must be an object.")
-        with self._session() as conn:
+        with self._session() as conn, media_operation(conn):
             if file_id is not None:
                 file = db.get(conn, file_id)
                 if not file:
@@ -347,6 +426,7 @@ class JobRunner:
                 if busy:
                     raise JobError(f"That video already has a {busy['action']} job ({busy['state']}). "
                                    "Wait for it, or cancel it first.", 409)
+                check_idle(conn, file["path"])
                 if action in ENCODE_ACTIONS:  # a typo in the options fails now, not hours later when it starts
                     from .encoders import options_for
                     options_for(file, params)
@@ -354,6 +434,8 @@ class JobRunner:
                     self._check_worth_shrinking(conn, file, params)
                 self.preflight(action, file, self.work_root(), params)
             with self._cond:
+                if file_id is not None and file_id in self._undoing_files:
+                    raise JobError("That video is being undone right now. Wait for it to finish.", 409)
                 if file_id is not None:
                     busy = db.job_active_for_file(conn, file_id)
                     if busy:
@@ -382,6 +464,75 @@ class JobRunner:
             except JobError as e:
                 skipped.append({"file_id": r["id"], "path": r.get("path"), "why": str(e)})
         return {"queued": queued, "skipped": skipped}
+
+    def control(self, body):
+        """Serialize policy changes and moves with dispatch. Paused jobs still reserve their files."""
+        action = body.get("action")
+        jid = body.get("id")
+        with self._cond, self._session() as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            now = datetime.now()
+            p = queue_policy(conn, now)
+            if action == "schedule":
+                start, end, limit = (body.get(k) for k in ("start", "end", "max_jobs"))
+                if start is not None or end is not None:
+                    if start == end or not all(isinstance(v, str) and re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", v)
+                                               for v in (start, end)):
+                        raise JobError("Choose two different times in HH:MM format.")
+                if limit is not None and (type(limit) is not int or not 1 <= limit <= 64):
+                    raise JobError("Choose a maximum of 1 to 64 simultaneous jobs.")
+                conn.execute("UPDATE queue_policy SET start=?, end=?, max_jobs=?, override_until=NULL",
+                             (start, end, limit))
+            elif action in ("pause", "resume") and jid is None:
+                conn.execute("UPDATE queue_policy SET paused=?", (action == "pause",))
+            elif action == "run-now" and p["closed"]:
+                hour, minute = map(int, p["start"].split(":"))
+                opening = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+                if opening <= now:
+                    opening += timedelta(days=1)
+                conn.execute("UPDATE queue_policy SET override_until=?", (opening.timestamp(),))
+            elif action == "use-schedule":
+                conn.execute("UPDATE queue_policy SET override_until=NULL")
+            elif type(jid) is int and action in ("pause", "resume", "up", "down"):
+                jobs = [j for j in db.jobs_active(conn) if j["state"] == "queued" or
+                        (j["state"] == "running" and (j["stage"] or "").startswith("encoding")
+                         and j["resume"] is not None and action in ("pause", "resume"))]
+                ids = [j["id"] for j in jobs]
+                if jid not in ids:
+                    raise JobError("That job is no longer available for this change.", 409)
+                if action in ("pause", "resume"):
+                    conn.execute("UPDATE jobs SET paused=? WHERE id=?", (action == "pause", jid))
+                else:
+                    i = ids.index(jid)
+                    k = i + (1 if action == "down" else -1)
+                    if 0 <= k < len(ids):
+                        a, b = (jobs[n]["position"] or ids[n] for n in (i, k))
+                        conn.executemany("UPDATE jobs SET position=? WHERE id=?", [(b, jid), (a, ids[k])])
+            else:
+                raise JobError("Unknown or unavailable queue action.")
+            conn.commit()
+            self._cond.notify_all()
+            return queue_policy(conn)
+
+    def poll_playback(self):
+        from . import plex
+        cfg = self.settings.data.get("plex") or {}
+        if cfg.get("pause") and cfg.get("token"):
+            state = plex.playback(cfg)  # never hold the dispatch lock over network I/O
+            self._playback = (cfg, state, time.monotonic())
+
+    def playback_hold(self):
+        cfg = self.settings.data.get("plex") or {}
+        if not cfg.get("pause") or not cfg.get("token"):
+            return None
+        checked, state, at = self._playback
+        if checked is not cfg or time.monotonic() - at > 22:
+            return "checking"
+        return None if state == "idle" else state
+
+    def should_pause(self, jid):
+        p = queue_policy(self._conn)
+        return bool(self.playback_hold()) or p["paused"] or p["closed"] or db.job_get(self._conn, jid)["paused"]
 
     def cancel(self, job_id: int) -> dict:
         notify_cancelled = False
@@ -412,23 +563,27 @@ class JobRunner:
 
     def retry(self, job_id: int) -> dict:
         """Queue a failed or cancelled job again under the same id. A shrink with kept chunks resumes from them."""
-        with self._session() as conn:
+        with self._session() as conn, media_operation(conn):
             with self._cond:
                 job = db.job_get(conn, job_id)
                 if not job:
                     raise JobError("No such job.", 404)
+                if job.get("journal"):
+                    raise JobError("This swap needs manual review before retry.", 409)
                 if job["state"] not in RETRYABLE_STATES:
                     raise JobError(f"Only a failed or cancelled job can be retried (this one is {job['state']}).", 409)
                 if job.get("file_id"):
-                    if not db.get(conn, job["file_id"]):
+                    file = db.get(conn, job["file_id"])
+                    if not file:
                         raise JobError("That video isn't in the library any more (rescan?).", 404)
                     busy = db.job_active_for_file(conn, job["file_id"])
                     if busy:
                         raise JobError(f"That video has another job going ({busy['action']}). Wait for it first.", 409)
+                    check_idle(conn, file["path"])
                 r = job.get("resume") or {}
                 stage = (f"queued again; resumes at chunk {r['chunks_done'] + 1} of {r.get('chunks_total') or '?'}"
                          if r.get("chunks_done") else "queued again")
-                db.job_update(conn, job_id, state="queued", error=None, attempts=0, not_before=None, finished=None,
+                db.job_update(conn, job_id, state="queued", paused=0, error=None, attempts=0, not_before=None, finished=None,
                               eta_sec=None, speed=None, stage=stage, result=None, undo=None)
                 job = db.job_get(conn, job_id)
                 self._notify(job_id, job)
@@ -436,7 +591,7 @@ class JobRunner:
         return job
 
     def undo(self, job_id: int) -> dict:
-        with self._session() as conn:
+        with self._session() as conn, media_operation(conn):
             with self._cond:
                 if job_id in self._undoing:
                     raise JobError("Undo is already running for that job.", 409)
@@ -450,7 +605,12 @@ class JobRunner:
                     raise JobError("There's nothing to undo for that job.", 409)
                 if job.get("file_id") and db.job_active_for_file(conn, job["file_id"]):
                     raise JobError("That video has another job going. Wait for it first.", 409)
+                if job.get("file_id") and job["file_id"] in self._undoing_files:
+                    raise JobError("Another undo is already running for that video.", 409)
+                check_idle(conn, job["undo"].get("original"))
                 self._undoing.add(job_id)
+                if job.get("file_id"):
+                    self._undoing_files.add(job["file_id"])
             try:
                 try:
                     result = fn(job, self)
@@ -463,11 +623,12 @@ class JobRunner:
             finally:
                 with self._cond:
                     self._undoing.discard(job_id)
+                    self._undoing_files.discard(job.get("file_id"))
         self._notify(job_id)
         return done
 
     def cancel_queued(self) -> int:
-        """Clear the queue: cancel every job that hasn't started. Running ones keep going (they have their own Cancel)."""
+        """Clear the queue: cancel waiting jobs, including paused work. Running ones keep going (they have their own Cancel)."""
         with self._session() as conn:
             with self._cond:
                 ids = [r["id"] for r in conn.execute("SELECT id FROM jobs WHERE state = 'queued'")
@@ -589,7 +750,7 @@ class JobRunner:
             for j in active:
                 if j["state"] != "queued" and j.get("lane") in lanes:
                     lanes[j["lane"]]["busy"] += 1
-            return {"active": self._titles(active, conn), "recent": self._titles(db.jobs_recent(conn, 50), conn),
+            return {"policy": {**queue_policy(conn), "plex": self.playback_hold()}, "active": self._titles(active, conn), "recent": self._titles(db.jobs_recent(conn, 50), conn),
                     "lanes": lanes, "max_attempts": self.max_attempts(),
                     "running": sum(1 for j in active if j["state"] != "queued"), "queued": sum(1 for j in active if j["state"] == "queued")}
 
@@ -623,7 +784,18 @@ class JobRunner:
             except Exception:
                 pass
 
-    def _loop(self) -> None:
+    def _loop(self, lock) -> None:
+        with closing(lock):
+            try:
+                self._dispatch()
+            finally:
+                # stop() may time out while a worker is still replacing a file.
+                with self._cond:
+                    workers = list(self._running.values())
+                for worker in workers:
+                    worker.thread.join()
+
+    def _dispatch(self) -> None:
         last_swap_check = time.monotonic()
         try:
             while not self._stop.is_set():
@@ -634,6 +806,8 @@ class JobRunner:
                     except Exception:
                         pass  # never let a recovery retry kill the queue
                 with self._cond:
+                    if self._stop.is_set():
+                        break
                     if not self._start_ready():
                         self._cond.wait(1.0)
         finally:
@@ -643,13 +817,18 @@ class JobRunner:
                 self._local.conn = None
 
     def _start_ready(self) -> list[tuple[int, threading.Thread]]:
+        policy = queue_policy(self._conn)
+        if self.playback_hold() or policy["paused"] or policy["closed"]:
+            return []
         busy = {lane: 0 for lane in LANE_NAMES}
         for r in self._running.values():
             busy[r.ctx.job.get("lane") or "gpu"] = busy.get(r.ctx.job.get("lane") or "gpu", 0) + 1
         started: list[tuple[int, threading.Thread]] = []
         now = time.time()
         for job in db.jobs_active(self._conn):
-            if job["state"] != "queued" or job["id"] in self._running:
+            if policy["max_jobs"] and len(self._running) >= policy["max_jobs"]:
+                break
+            if job["paused"] or job["state"] != "queued" or job["id"] in self._running:
                 continue
             if job.get("not_before") and job["not_before"] > now:
                 continue  # an auto-retry that's still waiting out its backoff
@@ -677,6 +856,13 @@ class JobRunner:
         retryable = False
         discard = False
         plan: Plan | None = None
+        estimate = ctx.job.get("estimated_seconds")
+        if estimate is None and ctx.file:
+            try:
+                from .safety import estimate_seconds
+                estimate = estimate_seconds(ctx.job["action"], ctx.file, ctx.job.get("params"), self._factors())
+            except Exception:
+                pass  # optional reporting must never block the worker
         self._notify(jid)  # "running" (set by the loop), from this thread so it can't overtake "queued" or trail "done"
         try:
             if ctx.job.get("file_id") and ctx.file is None:
@@ -687,6 +873,9 @@ class JobRunner:
             builder = self.builders.get(ctx.job["action"])
             if builder is None:
                 raise JobError("This action isn't built yet - it arrives in a later update.")
+            from .swap import SWAP_ACTIONS, fingerprint
+            if ctx.file and ctx.job["action"] in SWAP_ACTIONS and Path(ctx.file["path"]).exists():
+                ctx.source_identity = fingerprint(Path(ctx.file["path"]), ctx.cancelled)
             plan = builder(ctx)
             if plan.chunked is not None:
                 from .chunked import run as run_chunked
@@ -702,11 +891,15 @@ class JobRunner:
             else:
                 ctx.set_stage("finishing")
                 extra = plan.finish(ctx) if plan.finish else None
-                if ctx.cancelled.is_set():
+                if ctx.cancelled.is_set() and not (extra or {}).get("undo"):
                     outcome = self._stopped_outcome()
                 else:
                     extra = extra or {}
                     outcome = {"state": "done", "error": None, "result": extra.get("result"), "undo": extra.get("undo")}
+        except Paused:
+            outcome = self._stopped_outcome() if ctx.cancelled.is_set() else {
+                "state": "queued", "finished": None, "attempts": ctx.job["attempts"] - 1,
+                "stage": "waiting to resume", "error": None}
         except JobError as e:
             if ctx.cancelled.is_set():
                 outcome = self._stopped_outcome()
@@ -714,7 +907,7 @@ class JobRunner:
                 outcome = {"state": "failed", "error": str(e)}
                 retryable = e.retryable
                 discard = e.discard_work
-                if plan is None and not retryable:
+                if plan is None and not retryable and not ctx.job.get("resume"):
                     # refused by the preflight or the builder before ffmpeg ran: no file was touched.
                     # Still "failed" (FINAL/RETRYABLE depend on it); the Queue page shows it as "Skipped".
                     outcome["result"] = {"refused": True}
@@ -724,16 +917,20 @@ class JobRunner:
         except Exception as e:  # a bug must fail the job, never hang the queue
             outcome = {"state": "failed", "error": f"{type(e).__name__}: {e}"[:500]}
         finally:
-            resumable = (plan is not None and plan.chunked is not None and outcome["state"] in ("failed", "queued")
-                         and not discard)
+            # A failed preflight or interrupted fingerprint must not erase prior work.
+            has_chunks = plan.chunked is not None if plan is not None else bool(ctx.job.get("resume"))
+            resumable = has_chunks and outcome["state"] in ("failed", "queued") and not discard
             if not resumable:
                 shutil.rmtree(ctx.work, ignore_errors=True)
-            elif outcome["state"] == "failed":
+            elif plan is not None and outcome["state"] == "failed":
                 try:  # keep the chunks (the slow part); the joined file is redone in a minute by the retry
                     Path(plan.chunked.out).unlink(missing_ok=True)
                 except OSError:
                     pass
-            fields = {"finished": time.time(), "eta_sec": None, "speed": None, "stage": None,
+            end = time.time()
+            fields = {"estimated_seconds": estimate,
+                      "active_seconds": (ctx.job.get("active_seconds") or 0) + max(0, end - (ctx.job.get("started") or end)),
+                      "finished": end, "eta_sec": None, "speed": None, "stage": None,
                       "log_tail": "\n".join(tail)[-4000:] or None, **outcome}
             if outcome["state"] == "done":
                 fields.update(progress=1.0, journal=None, resume=None)
@@ -747,6 +944,9 @@ class JobRunner:
                               error=f"Attempt {attempts} failed: {outcome['error']}"[:500])
             with self._cond:
                 self._running.pop(jid, None)
+                current = db.job_get(self._conn, jid)
+                if current.get("journal") and outcome["state"] != "done":
+                    fields.update(state="swapping", stage="waiting for recovery", finished=None)
                 db.job_update(self._conn, jid, **fields)
                 self._cond.notify_all()
             self._notify(jid)  # outside _cond so listeners never block queue operations

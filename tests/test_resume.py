@@ -12,7 +12,7 @@ from reeldeal import db
 from reeldeal.chunked import CHUNK_PATTERN, Chunked, chunk_dir, chunk_files, read_manifest, write_manifest
 from reeldeal.config import Settings
 from reeldeal.jobs import JobError, JobRunner, Plan
-from reeldeal.swap import fingerprint, reconcile
+from reeldeal.swap import fingerprint, reconcile, sha256_file
 
 FFMPEG = shutil.which("ffmpeg")
 needs_ffmpeg = pytest.mark.skipif(not FFMPEG or not shutil.which("ffprobe"), reason="needs ffmpeg + ffprobe")
@@ -52,6 +52,24 @@ def test_auto_retry_with_backoff(runner, tmp_path, monkeypatch):
     wait_for(lambda: runner.get(job["id"])["state"] in ("done", "failed"))
     j = runner.get(job["id"])
     assert j["state"] == "done" and j["attempts"] == 3 and j["error"] is None
+
+
+def test_report_clock_includes_retry(runner, tmp_path, monkeypatch):
+    monkeypatch.setattr("reeldeal.jobs.RETRY_BACKOFF", (0.1, 0.1))
+    runner.preflight = lambda *args: {}
+    runner.builders["test-clip"] = failing_then_ok(tmp_path, 1)
+    path = str(tmp_path / "fixture.mkv")
+    c = db.connect(tmp_path / "t.db")
+    db.upsert(c, dict(root=str(tmp_path), path=path, display_path=path, size=100, mtime=1,
+                      status="ok", probe_version=1, analysis_version=1, scanned_at=time.time(),
+                      media={"duration": 100}))
+    fid = c.execute("SELECT id FROM files").fetchone()[0]
+    c.close()
+    jid = runner.submit(fid, "test-clip")["id"]
+    wait_for(lambda: runner.get(jid)["state"] == "done")
+    j = runner.get(jid)
+    assert j["estimated_seconds"] > 0
+    assert j["active_seconds"] > j["finished"] - j["started"] > 0
 
 
 def test_gives_up_after_max_attempts_and_refusals_never_retry(runner, tmp_path, monkeypatch):
@@ -118,7 +136,7 @@ def test_lanes_and_hybrid_hook(tmp_path):
 # ---------------------------------------------------------------- swap journal
 def _journal(tmp_path, original: Path, q: Path, tmp: Path, new_size: int):
     return {"original": str(original), "quarantine": str(q), "tmp": str(tmp), "new_size": new_size,
-            "new_sha256": "x", "original_fingerprint": fingerprint(original), "time": 1.0}
+            "new_sha256": sha256_file(tmp), "original_fingerprint": fingerprint(original), "time": 1.0}
 
 
 def _files(tmp_path):
@@ -446,5 +464,143 @@ def test_failed_verify_keeps_no_chunks(tmp_path):
         got = r.get(j["id"])
         assert got["state"] == "failed" and got["resume"] is None
         assert not (r.work_root() / f"job-{j['id']}").exists()
+    finally:
+        r.stop()
+
+
+@needs_ffmpeg
+def test_join_in_hash_directory(tmp_path):
+    from reeldeal.chunked import join_cmd
+
+    work = tmp_path / "Joe's #1"
+    folder = chunk_dir(work)
+    folder.mkdir(parents=True)
+    clip = folder / "c00000.mkv"
+    subprocess.run([FFMPEG, "-v", "error", "-f", "lavfi", "-i", "color=size=320x240",
+                    "-frames:v", "1", "-c:v", "libx264", clip], check=True)
+    spec = Chunked(str(clip), 0, [], work / "joined.mkv", 0.04)
+    subprocess.run(join_cmd(FFMPEG, spec, work), check=True)
+    assert spec.out.stat().st_size > 0
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_undo_requires_positive_identity(tmp_path, legacy):
+    from reeldeal.swap import undo_swap
+    original, q, tmp = _files(tmp_path)
+    j = _journal(tmp_path, original, q, tmp, 3000)
+    original.rename(q)
+    tmp.rename(original)
+    if legacy:
+        del j["new_sha256"]
+    else:
+        original.write_bytes(b"Z" * 3000)
+    with pytest.raises(JobError) as exc:
+        undo_swap(j)
+    assert exc.value.status == 409 and q.read_bytes() == b"O" * 5000
+    assert original.read_bytes() == (b"N" if legacy else b"Z") * 3000
+
+
+@pytest.mark.parametrize("completed", [True, False])
+def test_recovery_rejects_same_size_substitution(tmp_path, completed):
+    original, q, tmp = _files(tmp_path)
+    j = _journal(tmp_path, original, q, tmp, 3000)
+    if completed:
+        original.rename(q)
+        tmp.rename(original)
+    changed = original if completed else tmp
+    changed.write_bytes(b"Z" * 3000)
+    conn = db.connect(tmp_path / "t.db")
+    jid = db.job_create(conn, None, "free-fix", {})
+    db.job_update(conn, jid, state="swapping", journal=j)
+    runner = JobRunner(tmp_path / "t.db", Settings(tmp_path), tmp_path)
+    runner.recover()
+    job = db.job_get(conn, jid)
+    assert job["state"] == "failed" and job["journal"] and not job["undo"]
+    with pytest.raises(JobError):
+        runner.retry(jid)
+    assert changed.read_bytes() == b"Z" * 3000
+    assert (q if completed else original).read_bytes() == b"O" * 5000
+
+
+def test_disk_full_rolls_back(tmp_path, monkeypatch):
+    import errno
+    from reeldeal import swap
+    original, q, tmp = _files(tmp_path)
+    rename = swap.os.rename
+
+    def fail(src, dst):
+        if src == tmp:
+            raise OSError(errno.ENOSPC, "disk full")
+        rename(src, dst)
+
+    monkeypatch.setattr(swap.os, "rename", fail)
+    with pytest.raises(JobError):
+        swap.swap_in(original, tmp, str(tmp_path), "q", q=q)
+    assert original.read_bytes() == b"O" * 5000 and not q.exists() and not tmp.exists()
+
+
+def test_changed_source_invalidates_chunk_key(tmp_path):
+    from reeldeal.chunked import _key
+    import os
+    original, _, tmp = _files(tmp_path)
+    before = original.stat()
+    spec = Chunked(str(original), 0, [], tmp, 5, source_id=fingerprint(original))
+    key = _key(spec)
+    original.write_bytes(b"Y" * before.st_size)
+    os.utime(original, ns=(before.st_atime_ns, before.st_mtime_ns))
+    spec.source_id = fingerprint(original)
+    assert _key(spec) != key
+
+@needs_ffmpeg
+def test_pause_chunk_then_resume(tmp_path, monkeypatch):
+    from reeldeal import chunked
+    src = make_clip(tmp_path / "src.mkv")
+    r = JobRunner(tmp_path / "t.db", Settings(tmp_path), tmp_path)
+    r.preflight = lambda *a, **k: {}
+    original = chunked.encode_cmd
+
+    def slow(*args):
+        cmd = original(*args)
+        if not args[-1]:
+            cmd.insert(cmd.index("-i"), "-re")
+        return cmd
+
+    monkeypatch.setattr(chunked, "encode_cmd", slow)
+
+    def build(ctx):
+        return Plan(cmd=[], chunked=Chunked(src=str(src), v_index=0, video_args=["-c:v", "libx264", "-preset", "ultrafast"],
+                    out=ctx.work / "out.mkv", duration=13.0, mux_maps=["-map", "1:a"], chunk_sec=2.0, source_id={"size": 1}))
+
+    r.builders["shrink"] = build
+    r.lane_for = lambda job: ("cpu", "gpu")
+    r.start()
+    try:
+        jid = r.submit(None, "shrink")["id"]
+        wait_for(lambda: (r.get(jid)["stage"] or "").startswith("encoding"))
+        r.control({"action": "pause", "id": jid})
+        wait_for(lambda: r.get(jid)["state"] == "queued", 12)
+        assert r.get(jid)["attempts"] == 0
+        assert len(chunk_files(chunk_dir(r.work_root() / f"job-{jid}"))) >= 2
+        r.stop()
+        r = JobRunner(tmp_path / "t.db", Settings(tmp_path), tmp_path)
+        r.lane_for = lambda job: ("gpu", "cpu")
+        r.builders["shrink"] = build
+
+        def offline(*args):
+            raise JobError("Share offline")
+
+        r.preflight = offline
+        r.start()
+        assert r.get(jid)["paused"]
+        r.control({"action": "resume", "id": jid})
+        assert r.wait_idle(10)
+        failed = r.get(jid)
+        assert failed["state"] == "failed" and failed["resume"] and not failed["result"]
+        assert len(chunk_files(chunk_dir(r.work_root() / f"job-{jid}"))) >= 2
+        r.preflight = lambda *a, **k: {}
+        r.retry(jid)
+        assert r.wait_idle(25)
+        assert r.get(jid)["state"] == "done"
+        assert r.get(jid)["lane"] == "cpu"
     finally:
         r.stop()

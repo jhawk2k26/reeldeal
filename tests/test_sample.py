@@ -7,7 +7,7 @@ import time
 import pytest
 
 from reeldeal import db
-from reeldeal.sample import (PRESETS, next_cq, passes, percentile, project_size, read_vmaf_log, score_frames,
+from reeldeal.sample import (PRESETS, next_cq, passes, percentile, project_size, score_window, score_frames,
                              segment_starts, vmaf_filter)
 
 FFMPEG = shutil.which("ffmpeg")
@@ -22,7 +22,37 @@ def _has(kind, name):
 
 
 needs_vmaf = pytest.mark.skipif(not _has("filters", "libvmaf"), reason="this ffmpeg has no libvmaf")
-needs_nvenc = pytest.mark.skipif(not _has("encoders", "hevc_nvenc"), reason="no NVENC here")
+
+
+@pytest.mark.parametrize("codes,cancel", [([3221225480, 0], False), ([-1073741816, 3221225480], False),
+                                          ([3221225480], True), ([1], False)])
+def test_score_retry(tmp_path, codes, cancel):
+    from threading import Event
+    from types import SimpleNamespace
+    from reeldeal.sample import Sampler, JobError
+
+    calls = []
+    def run(ctx, cmd, timeout):
+        graph = cmd[cmd.index("-lavfi") + 1]
+        assert ("n_threads=1:" if calls else "n_threads=16:") in graph
+        name = graph.split("log_path=")[1]
+        assert name not in calls
+        rc = codes[len(calls)]
+        calls.append(name)
+        (tmp_path / name).write_text("partial" if rc else '{"frames":[{"frameNum":0,"metrics":{"vmaf":94,"vmaf_4k":96}}]}')
+        if cancel:
+            ctx.cancelled.set()
+        return rc, ""
+
+    sampler = Sampler.__new__(Sampler)
+    sampler.ctx = SimpleNamespace(runner=SimpleNamespace(run_child=run), cancelled=Event(), work=tmp_path)
+    sampler.ffmpeg, sampler.vf = "ffmpeg", None
+    if codes[-1]:
+        with pytest.raises(JobError, match="cancelled" if cancel else "Scoring a sample failed"):
+            sampler._score(tmp_path / "enc", tmp_path / "ref", "results.json")
+    else:
+        assert sampler._score(tmp_path / "enc", tmp_path / "ref", "results.json")["vmaf"] == [94]
+    assert len(calls) == len(codes)
 
 
 def test_segments_and_stats():
@@ -68,18 +98,16 @@ def test_vmaf_self_vs_compressed(tmp_path):
     subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=24:duration=3",
                     "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", str(ref)], check=True)
     subprocess.run([FFMPEG, "-v", "error", "-y", "-i", str(ref), "-c:v", "libx264", "-crf", "45", str(bad)], check=True)
-    for dist, name in ((ref, "self.json"), (bad, "bad.json")):
-        subprocess.run([FFMPEG, "-v", "error", "-i", str(dist), "-i", str(ref), "-lavfi", vmaf_filter(name), "-f", "null", "-"],
-                       check=True, cwd=tmp_path)
-    self_s = score_frames(read_vmaf_log(tmp_path / "self.json")["vmaf"])
-    bad_s = score_frames(read_vmaf_log(tmp_path / "bad.json")["vmaf"])
+    identity = score_window(FFMPEG, ref, ref, tmp_path, "self.json")
+    self_s = score_frames(identity["vmaf"])
+    bad_s = score_frames(score_window(FFMPEG, bad, ref, tmp_path, "bad.json")["vmaf"])
     assert self_s["mean"] > 99 and self_s["frames"] == 72
     assert bad_s["mean"] < self_s["mean"] - 15
-    assert read_vmaf_log(tmp_path / "self.json")["vmaf_4k"]  # both models scored in one pass
+    assert identity["vmaf_4k"]  # both models scored in one pass
 
 
 @needs_vmaf
-@needs_nvenc
+@pytest.mark.usefixtures("hevc_nvenc")
 def test_sample_job_end_to_end(tmp_path):
     from reeldeal.analysis.devices import EXAMPLE_SETUPS
     from reeldeal.config import Settings
@@ -155,3 +183,34 @@ def test_encoder_and_scoring_guards():
     assert a[a.index("-maxrate") + 1] == "250M"  # without it NVENC caps VBR near 20 Mbps and ignores CQ
     f = vmaf_filter("x.json")
     assert "setpts=N/" in f and "PTS-STARTPTS" not in f  # pair frames by number, not by rounded timestamps
+
+
+@pytest.mark.parametrize("payload", ["{", '{"frames":[]}', '{"frames":[{"frameNum":0,"metrics":{"vmaf":94}}]}',
+                                     '{"frames":[{"frameNum":0,"metrics":{"vmaf":NaN,"vmaf_4k":93}}]}'])
+def test_invalid_score_is_never_pooled(tmp_path, monkeypatch, payload):
+    def run(cmd, **kwargs):
+        name = cmd[cmd.index("-lavfi") + 1].split("log_path=")[1]
+        (tmp_path / name).write_text(payload)
+        return subprocess.CompletedProcess(cmd, 0, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(RuntimeError, match="Scoring a sample failed"):
+        score_window("ffmpeg", "enc", "ref", tmp_path, "test.json")
+
+
+def test_standalone_retry(tmp_path, monkeypatch):
+    calls = []
+
+    def run(cmd, **kwargs):
+        graph = cmd[cmd.index("-lavfi") + 1]
+        calls.append(graph)
+        path = tmp_path / graph.split("log_path=")[1]
+        if len(calls) == 1:
+            path.write_text("partial")
+            return subprocess.CompletedProcess(cmd, -1073741816, stderr="")
+        path.write_text('{"frames":[{"frameNum":0,"metrics":{"vmaf":94,"vmaf_4k":96}}]}')
+        return subprocess.CompletedProcess(cmd, 0, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert score_window("ffmpeg", "enc", "ref", tmp_path, "test.json")["vmaf_4k"] == [96]
+    assert len(calls) == 2 and "n_threads=16:" in calls[0] and "n_threads=1:" in calls[1]

@@ -118,3 +118,83 @@ def test_estimate_warnings_show_in_the_drawer(live):
         text = box.text_content()
         assert "Dolby Vision would be dropped" in text and "VMAF is approximate" in text
         browser.close()
+
+
+def test_setup_and_cpu_fallback(live):
+    base, fid = live
+    with pw.sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page()
+        page.route("**/api/dashboard", lambda r: r.fulfill(json={"files": 0, "sources": []}))
+        page.route("**/api/encoders", lambda r: r.fulfill(json={"available": {"libx265": True, "hevc_nvenc": False}}))
+        page.add_init_script("""localStorage.setItem('reeldeal.enc', JSON.stringify({hardware:'gpu'}))""")
+        page.goto(base)
+        page.get_by_text("Pick drives", exact=True).wait_for()
+        page.get_by_text("Set up TVs and optional Plex").click()
+        page.get_by_text("libx265", exact=True).wait_for()
+        page.goto(f"{base}/#/library")
+        page.get_by_role("button", name="Drone").click()
+        page.get_by_text("DJI_0636").first.click()
+        assert page.locator("select[data-enc=hardware]").input_value() == "cpu"
+        browser.close()
+
+
+def test_queue_controls_live(live):
+    base, _ = live
+    with pw.sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page(viewport={"width": 390, "height": 844})
+        page.goto(f"{base}/#/queue")
+        page.get_by_text("Pause queue", exact=True).click(timeout=8000)
+        page.get_by_text("Resume queue", exact=True).wait_for(timeout=5000)
+        page.get_by_text("Schedule & limits", exact=True).first.click()
+        page.locator("#hours").check()
+        page.locator("#qmax").fill("1")
+        page.locator('[data-modal="yes"]').click()
+        page.get_by_text("22:00 to 06:00", exact=False).first.wait_for(timeout=5000)
+        page.reload()
+        page.get_by_text("Resume queue", exact=True).click(timeout=5000)
+        page.get_by_text("Pause queue", exact=True).wait_for(timeout=5000)
+        browser.close()
+
+
+def test_automation_live(live):
+    base, _ = live
+    with pw.sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page()
+        page.route("**/api/encoders", lambda r: r.fulfill(json={"available": {"libx265": True}}))
+        page.add_init_script("""
+          window.EventSource = class { constructor() { window.feed = this; } };
+          window.sent = [];
+          window.Notification = class {
+            static permission = "granted";
+            static async requestPermission() { return "granted"; }
+            constructor(title, opts) { sent.push(opts.body); }
+          };
+          window.tick = alerts => feed.onmessage({data: JSON.stringify({alerts, running:false})});
+        """)
+        page.goto(base + "/#/settings")
+        page.locator('[data-auto="watch"]').check(timeout=10000)
+        page.get_by_text("Automation saved.", exact=True).wait_for()
+        page.reload()
+        page.locator("#alerts").wait_for()
+        assert page.locator('[data-auto="watch"]').is_checked()
+        assert page.locator('[data-auto="pause"]').is_disabled()
+        page.locator("#alerts").select_option("desktop")
+        events = [dict(id=1, state="done", finished=1, action="shrink")]
+        page.evaluate("tick", events)
+        events.extend([dict(id=2, state="failed", finished=2, action="shrink"),
+                       dict(id=2, state="done", finished=3, action="shrink")])
+        page.evaluate("tick", events)
+        page.evaluate("tick", events)
+        page.wait_for_function("sent.length === 2", timeout=5000)
+        assert "failed" in page.evaluate("sent[0]") and "finished" in page.evaluate("sent[1]")
+        page.locator("#alerts").select_option("off")
+        events.append(dict(id=3, state="done", finished=4, action="shrink"))
+        page.evaluate("tick", events)
+        page.locator("#alerts").select_option("desktop")
+        page.evaluate("tick", events)
+        page.evaluate("navigator.locks.request('reeldeal.alert', () => {})")
+        assert len(page.evaluate("sent")) == 2
+        browser.close()

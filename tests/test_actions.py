@@ -214,22 +214,13 @@ def test_add_dd_refusals(rig):
 
 
 # ---------------------------------------------------------------- 2.7 shrink
-def _has_nvenc():
-    if not FFMPEG:
-        return False
-    return " hevc_nvenc " in subprocess.run([FFMPEG, "-hide_banner", "-encoders"], capture_output=True, text=True).stdout
-
-
-needs_nvenc = pytest.mark.skipif(not _has_nvenc(), reason="no NVENC here")
-
-
 def test_for_first_video():
     from reeldeal.actions import for_first_video
     assert for_first_video(["-c:v", "hevc_nvenc", "-preset", "p7", "-b:v", "0", "-cq", "22"]) == \
         ["-c:v:0", "hevc_nvenc", "-preset:v:0", "p7", "-b:v:0", "0", "-cq:v:0", "22"]
 
 
-@needs_nvenc
+@pytest.mark.usefixtures("hevc_nvenc")
 def test_shrink_hdr10_with_dd_in_one_pass(rig):
     """A fat HDR10 file with DTS: shrinks to HEVC 10-bit, keeps HDR10 tags + mastering/MaxCLL,
     adds the DD track in the same pass, and the original waits in quarantine."""
@@ -259,7 +250,7 @@ def test_shrink_hdr10_with_dd_in_one_pass(rig):
     assert (root / ".reeldeal-quarantine" / "Big HDR (2020)" / "Big HDR (2020).mkv").exists()
 
 
-@needs_nvenc
+@pytest.mark.usefixtures("hevc_nvenc")
 def test_shrink_sdr_uses_sample_cq_and_refuses_bigger(rig):
     root, scan, runner = rig
     movie = make(root / "Plain (2004).mkv", ("ac3", 6, True, "DD", []))  # tiny ultrafast H.264: shrink won't win

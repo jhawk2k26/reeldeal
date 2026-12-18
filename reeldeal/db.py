@@ -9,6 +9,14 @@ import time
 from pathlib import Path
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS duplicate_purges (bytes INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS duplicate_holds (
+    path TEXT PRIMARY KEY,
+    original TEXT NOT NULL,
+    survivor TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    created REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS files (
     id INTEGER PRIMARY KEY,
     root TEXT NOT NULL,
@@ -27,6 +35,12 @@ CREATE TABLE IF NOT EXISTS files (
     error TEXT,
     scanned_at REAL NOT NULL
 );
+-- Preserve file identities across cleanup, rescans and restores on existing databases.
+CREATE TABLE IF NOT EXISTS retired_file_id (singleton INTEGER PRIMARY KEY, highest INTEGER NOT NULL);
+CREATE TRIGGER IF NOT EXISTS remember_removed_file AFTER DELETE ON files BEGIN
+    INSERT INTO retired_file_id VALUES (1, OLD.id)
+    ON CONFLICT(singleton) DO UPDATE SET highest = MAX(highest, OLD.id);
+END;
 CREATE INDEX IF NOT EXISTS idx_files_root ON files(root);
 CREATE TABLE IF NOT EXISTS ignored (   -- videos you said can't be fixed: they stop counting as problems
     path TEXT PRIMARY KEY,             -- by path, so a rescan keeps it
@@ -44,6 +58,11 @@ CREATE TABLE IF NOT EXISTS scans (
     errors INTEGER DEFAULT 0,
     cancelled INTEGER DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS queue_policy (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    paused INTEGER DEFAULT 0, start TEXT, end TEXT, max_jobs INTEGER, override_until REAL
+);
+INSERT OR IGNORE INTO queue_policy(singleton) VALUES(1);
 CREATE TABLE IF NOT EXISTS jobs (
     id INTEGER PRIMARY KEY,
     file_id INTEGER,                   -- files.id (NULL is allowed for jobs that aren't about one file)
@@ -61,6 +80,12 @@ CREATE TABLE IF NOT EXISTS jobs (
     result TEXT,                       -- JSON
     undo TEXT                          -- JSON: what it takes to put the original back
 );
+-- Work directories and stale clients must never address a newer job after clear_history.
+CREATE TABLE IF NOT EXISTS retired_job_id (singleton INTEGER PRIMARY KEY, highest INTEGER NOT NULL);
+CREATE TRIGGER IF NOT EXISTS remember_removed_job AFTER DELETE ON jobs BEGIN
+    INSERT INTO retired_job_id VALUES (1, OLD.id)
+    ON CONFLICT(singleton) DO UPDATE SET highest = MAX(highest, OLD.id);
+END;
 CREATE INDEX IF NOT EXISTS idx_jobs_state ON jobs(state);
 CREATE INDEX IF NOT EXISTS idx_jobs_file ON jobs(file_id);
 CREATE TABLE IF NOT EXISTS samples (
@@ -94,10 +119,19 @@ CREATE TABLE IF NOT EXISTS vmaf_cache (    -- one scored sample encode per (file
     result TEXT NOT NULL,              -- JSON: what Sampler.try_cq returned
     PRIMARY KEY (file_id, encoder, settings_key, q)
 );
+INSERT OR IGNORE INTO retired_file_id VALUES (1, MAX(
+    COALESCE((SELECT MAX(file_id) FROM jobs), 0),
+    COALESCE((SELECT MAX(file_id) FROM samples), 0),
+    COALESCE((SELECT MAX(file_id) FROM vmaf_cache), 0)
+));
 """
 
 # Columns added after the first release: (table, column, type). connect() adds any that are missing.
 MIGRATIONS = [
+    ("jobs", "estimated_seconds", "INTEGER"),
+    ("jobs", "active_seconds", "REAL"),
+    ("jobs", "paused", "INTEGER NOT NULL DEFAULT 0"),
+    ("jobs", "position", "INTEGER"),
     ("jobs", "attempts", "INTEGER NOT NULL DEFAULT 0"),   # runs started so far (auto-retry counts them)
     ("jobs", "not_before", "REAL"),                         # a queued retry waits until this time
     ("jobs", "lane", "TEXT"),                               # remux | gpu | cpu, chosen when it starts
@@ -131,7 +165,6 @@ def _migrate(conn: sqlite3.Connection) -> None:
         if col not in have[table]:
             with _write_lock:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
-                conn.commit()
             have[table].add(col)
 
 
@@ -140,15 +173,19 @@ def index_for_root(conn: sqlite3.Connection, root: str) -> dict[str, tuple]:
     return {r["path"]: (r["size"], r["mtime"], r["probe_version"], r["status"]) for r in rows}
 
 
-def upsert(conn: sqlite3.Connection, rec: dict) -> None:
+def upsert(conn: sqlite3.Connection, rec: dict, *, only_new=False) -> None:
     cols = ["root", "path", "display_path", "size", "mtime", "status", "probe_version", "analysis_version",
             "name", "media", "analysis", "row", "raw", "error", "scanned_at"]
     vals = [rec.get(c) for c in cols]
     for i, c in enumerate(cols):
         if c in ("name", "media", "analysis", "row", "raw") and vals[i] is not None and not isinstance(vals[i], str):
             vals[i] = json.dumps(vals[i], separators=(",", ":"))
-    sql = (f"INSERT INTO files ({','.join(cols)}) VALUES ({','.join('?' * len(cols))}) "
-           f"ON CONFLICT(path) DO UPDATE SET {','.join(f'{c}=excluded.{c}' for c in cols if c != 'path')}")
+    sql = (f"INSERT INTO files (id,{','.join(cols)}) VALUES ("
+           "MAX(COALESCE((SELECT MAX(id) FROM files),0),COALESCE((SELECT highest FROM retired_file_id),0))+1,"
+           f"{','.join('?' * len(cols))}) "
+           "ON CONFLICT(path) DO ")
+    # A manual scan or swap may have registered this path during background probing.
+    sql += "NOTHING" if only_new else "UPDATE SET " + ",".join(f"{c}=excluded.{c}" for c in cols if c != "path")
     with _write_lock:
         conn.execute(sql, vals)
         conn.commit()
@@ -271,7 +308,9 @@ def _job(r: sqlite3.Row | None) -> dict | None:
 
 def job_create(conn: sqlite3.Connection, file_id: int | None, action: str, params: dict | None) -> int:
     with _write_lock:
-        cur = conn.execute("INSERT INTO jobs (file_id, action, params, state, created) VALUES (?, ?, ?, 'queued', ?)",
+        cur = conn.execute("INSERT INTO jobs (id, file_id, action, params, state, created, position) "
+                           "SELECT MAX(COALESCE(MAX(id),0),COALESCE((SELECT highest FROM retired_job_id),0))+1,"
+                           "?, ?, ?, 'queued', ?, COALESCE(MAX(COALESCE(position,id)),0)+1 FROM jobs",
                            (file_id, action, json.dumps(params or {}), time.time()))
         conn.commit()
         return cur.lastrowid
@@ -291,7 +330,7 @@ def job_get(conn: sqlite3.Connection, job_id: int) -> dict | None:
 
 
 def jobs_active(conn: sqlite3.Connection) -> list[dict]:
-    q = f"SELECT * FROM jobs WHERE state IN ({','.join('?' * len(ACTIVE_JOB_STATES))}) ORDER BY id"
+    q = f"SELECT * FROM jobs WHERE state IN ({','.join('?' * len(ACTIVE_JOB_STATES))}) ORDER BY COALESCE(position,id),id"
     return [_job(r) for r in conn.execute(q, ACTIVE_JOB_STATES)]
 
 
@@ -314,7 +353,7 @@ def jobs_resumable(conn: sqlite3.Connection, since: float) -> list[dict]:
 
 
 def job_active_for_file(conn: sqlite3.Connection, file_id: int) -> dict | None:
-    q = f"SELECT * FROM jobs WHERE file_id = ? AND state IN ({','.join('?' * len(ACTIVE_JOB_STATES))}) LIMIT 1"
+    q = f"SELECT * FROM jobs WHERE file_id = ? AND (journal IS NOT NULL OR state IN ({','.join('?' * len(ACTIVE_JOB_STATES))})) LIMIT 1"
     return _job(conn.execute(q, (file_id, *ACTIVE_JOB_STATES)).fetchone())
 
 

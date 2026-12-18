@@ -70,3 +70,10 @@ def _one_attempt_by_default(monkeypatch):
     retrying set jobs.max_attempts themselves."""
     from reeldeal import config
     monkeypatch.setitem(config.DEFAULT_SETTINGS["jobs"], "max_attempts", 1)
+
+
+@pytest.fixture(scope="session")
+def hevc_nvenc():
+    from reeldeal.web.encode_api import capabilities
+    if not FFMPEG or not capabilities().get("hevc_nvenc"):
+        pytest.skip("No working HEVC NVENC device")

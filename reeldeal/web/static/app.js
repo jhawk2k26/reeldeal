@@ -256,7 +256,11 @@ async function viewDashboard() {
       <div class="glass card"><h2>${has ? "Ready for the first scan" : "First, show ReelDeal where your videos are"}</h2>
         <p class="muted">${has ? "Your folders are set. The first scan reads every file; later scans only look at what changed."
           : "Pick the drive or folder Plex reads your movies and shows from. Scanning only reads - nothing gets changed."}</p>
-        <a class="btn primary" href="#/scan">${has ? "Start scanning" : "Pick drives"}</a></div>`;
+        <a class="btn primary" href="#/scan">${has ? "Start scanning" : "Pick drives"}</a></div>
+      <div class="glass card"><h2>Set up playback</h2>
+        <p>Choose a local folder, mapped drive or network share in Scan. Then add your TVs and players so ReelDeal can check compatibility.</p>
+        <p>Plex is optional. Leave the token blank to skip automatic refresh.</p>
+        <a class="btn" href="#/settings">Set up TVs and optional Plex</a></div>`;
   }
   const last = d.last_scan;
   const firstSetup = (d.setups || [])[0];
@@ -320,7 +324,7 @@ async function viewDashboard() {
     `<div class="line clickable" data-open="${b.id}" tabindex="0"><span class="num" style="min-width:72px">${fmtSize(b.size)}</span>
       <span class="t-title">${esc(b.title || "?")}${b.year ? ` <span class="dim">(${esc(b.year)})</span>` : ""}</span><span class="spacer"></span>${resBadges(b)}</div>`).join("")}</div>`;
   h += `<div class="glass card"><h2>${term("duplicate", "Possible duplicates")}</h2>${d.duplicates.length ? d.duplicates.slice(0, 12).map((g) =>
-    `<div class="section"><div class="t-title">${esc(g.title)}${g.year ? ` <span class="dim">(${esc(g.year)})</span>` : ""} <span class="dim small">${fmtSize(g.size)} total</span></div>
+    `<div class="section"><div class="t-title">${esc(g.title)}${g.year ? ` <span class="dim">(${esc(g.year)})</span>` : ""} <span class="dim small">Review • ${fmtSize(g.size)} total</span></div>
       ${g.files.map((f) => `<div class="line clickable small" data-open="${f.id}" tabindex="0"><span class="num" style="min-width:72px">${fmtSize(f.size)}</span>${resBadges(f)}<span class="t-path">${esc(f.path)}</span></div>`).join("")}</div>`).join("")
     : `<div class="muted">No movie appears twice.</div>`}</div></div>`;
   return h;
@@ -767,19 +771,70 @@ function tvEditorHtml() {
 }
 function renderTvEditor() { const el = $("#tvedit"); if (el) el.innerHTML = tvEditorHtml(); }
 
+document.addEventListener("click", async e => {
+  const btn = e.target.closest("[data-report]");
+  if (!btn) return;
+  const totals = btn.nextElementSibling;
+  btn.disabled = true;
+  totals.textContent = "Checking quarantine folders...";
+  try {
+    const report = await api("/api/report");
+    totals.innerHTML = `${kv([
+        ["Reclaimed after purge", fmtNum(report.reclaimed_bytes) + " bytes"],
+        ["Awaiting purge (net)", fmtNum(report.pending_bytes) + " bytes"],
+        ["Quarantine on disk", fmtSize(report.quarantine_bytes)],
+        ["Undone copies on disk", fmtSize(report.undone_bytes)],
+        ...report.hardware.map(h => [h.encoder, h.jobs + (h.jobs === 1 ? " shrink, " : " shrinks, ") + h.speed + "x realtime"]),
+      ])}`;
+  } catch (err) { totals.textContent = err.message; }
+  finally { btn.disabled = false; }
+});
+
+document.addEventListener("change", async e => {
+  if (!e.target.matches("#restoreprefs")) return;
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  try {
+    if (file.size > 65536) throw new Error("Choose a ReelDeal preferences file.");
+    const body = JSON.parse(await file.text());
+    if (!await ask("<h2>Replace TV and scan preferences?</h2><p>This recalculates library verdicts. Folders and Plex settings stay on this computer.</p>", "Restore")) return;
+    await api("/api/preferences", {method:"PUT", body});
+    location.reload();
+  } catch (err) { toast(err instanceof SyntaxError ? "Invalid backup file." : err.message); }
+});
+
 async function viewSettings() {
-  const [s, su, px] = await Promise.all([api("/api/settings"), api("/api/setups"), api("/api/plex")]);
+  const [s, su, px, enc, autoOpts] = await Promise.all([api("/api/settings"), api("/api/setups"), api("/api/plex"), loadEncoders(), api("/api/automation")]);
   TVEDIT = { setups: JSON.parse(JSON.stringify(su.setups)), players: su.players, caps: su.caps };
   const scan = s.scan || {};
   return `<h1>Settings</h1><p class="sub">How ReelDeal judges your files. Every verdict depends on your TVs, so set those up first.</p>
     <div class="grid cols-2">
       <div class="glass card"><h2>Your TVs</h2><div id="tvedit">${tvEditorHtml()}</div></div>
+      <div class="glass card"><h2>Space and performance</h2><button class="btn small" data-report>Calculate totals</button><div id="totals"></div>
+      <p class="small muted">Quarantine includes visible undone copies. Offline folders may be missing. Export for estimated and actual times.</p>
+      <div class="actions"><a class="btn small" href="/api/report.csv">Download CSV</a><a class="btn small" href="/api/report.pdf">Download PDF</a></div></div>
+      <div class="glass card"><h2>Portable settings</h2>
+        <p>Back up TV profiles, scan workers, minimum size and timeouts. Paths, exclusions, credentials, automation and queue settings stay local.</p>
+        <div class="actions"><a class="btn small" href="/api/preferences">Back up</a>
+          <label class="btn small">Restore<input hidden type="file" id="restoreprefs" accept=".json"></label></div></div>
       <div class="glass card"><h2>Scanning</h2>${kv([
         ["Files read at once", esc(scan.workers), null],
         ["Ignore videos smaller than", esc(`${scan.min_size_mb} MB`), null],
         ["Give up on one file after", esc(`${scan.probe_timeout_sec} s`), null],
         ["Skipped folders", (scan.exclude || []).map((x) => `<span class="badge">${esc(x)}</span>`).join(" "), null],
       ])}</div>
+      <div class="glass card"><h2>Automation</h2>
+        <label>Job alerts on this browser
+          <select id="alerts">${[["toast", "In ReelDeal"], ["desktop", "Desktop"], ["off", "Off"]].map(([key, label]) =>
+            `<option value="${key}" ${alertMode() === key ? "selected" : ""}>${label}</option>`).join("")}</select>
+        </label>
+        <p class="muted small">Keep this page open for completion and failure alerts.</p>
+        <label><input type="checkbox" data-auto="watch" ${autoOpts.watch ? "checked" : ""}> Watch enabled folders for new videos</label>
+        <p class="muted small">Checks every minute while ReelDeal runs. Use Scan for replacements and removals.</p>
+        <label><input type="checkbox" data-auto="pause" ${autoOpts.pause ? "checked" : ""} ${px.has_token ? "" : "disabled"}> Pause queue during Plex playback</label>
+        <p class="muted small">Requires a saved token. If Plex goes offline the queue waits for a successful check. Manual pauses stay in effect.</p>
+      </div>
       <div class="glass card"><h2>Plex (optional)</h2>
         <p class="muted small">With your Plex token, ReelDeal asks Plex to look at a movie's folder right after fixing it. Without one, Plex notices on its own, just later.
           Paste the token here only, never into a chat. It stays in settings.json in your own user folder.</p>
@@ -793,6 +848,7 @@ async function viewSettings() {
       <div class="glass card"><h2>About</h2>${kv([
         ["ReelDeal", esc(`version ${$("#ver").dataset.v || "?"}`), null],
         ["Analyzer (ffprobe)", esc((s.tools && s.tools.version) || "not found - run tools\\setup\\get-ffmpeg.ps1"), null],
+        ["Working encoders", esc(enc.available ? Object.keys(enc.available).filter(k => enc.available[k]).join(", ") || "None detected. Check FFmpeg." : "Check unavailable"), null],
         ["Data folder", `<span class="mono">${esc(s.data_dir)}</span>`, null],
         ["Made by", "WebPCDesigns", null],
       ])}</div>
@@ -800,6 +856,64 @@ async function viewSettings() {
 }
 
 // ------------------------------------------------------------------ jobs: fixes, samples, shrinks (2.9)
+function alertMode() {
+  try { return localStorage.getItem("reeldeal.alerts") || "toast"; } catch { return "toast"; }
+}
+
+let seenAlerts = null;
+function jobAlerts(events, recent) {
+  const first = seenAlerts === null;
+  seenAlerts ??= new Set();
+  const messages = [];
+  for (const event of events) {
+    const key = event.id + "/" + event.finished;
+    if (seenAlerts.has(key)) continue;
+    seenAlerts.add(key);
+    const mode = alertMode();
+    if (first || mode === "off") continue;
+    const fin = recent.find(j => j.id === event.id && j.finished === event.finished);
+    const name = ACTION[event.action]?.verb || event.action;
+    const status = event.state === "done" ? "finished" : fin && isRefused(fin) ? "skipped" : "failed";
+    const title = `${name} ${status} (#${event.id})`;
+    if (mode === "desktop" && window.Notification?.permission === "granted") {
+      const send = () => {
+        try {
+          const ids = JSON.parse(localStorage.getItem("reeldeal.sent") || "[]");
+          if (ids.includes(key) || alertMode() !== "desktop") return;
+          new Notification("ReelDeal", { body: title, tag: key });
+          localStorage.setItem("reeldeal.sent", JSON.stringify([...ids.slice(-99), key]));
+        } catch { toast(title); }
+      };
+      if (navigator.locks) navigator.locks.request("reeldeal.alert", send);
+      else send();
+    } else messages.push(title + (fin?.title ? " - " + fin.title : "") + (fin?.error ? " - " + fin.error : ""));
+  }
+  if (messages.length) toast(messages.join(" | "), 7000);
+  if (seenAlerts.size > 300) seenAlerts = new Set([...seenAlerts].slice(-200));
+}
+
+document.addEventListener("change", async (e) => {
+  const box = e.target;
+  if (box.id === "alerts") {
+    try {
+      if (box.value === "desktop" && await window.Notification?.requestPermission() !== "granted") {
+        box.value = "toast";
+        toast("Desktop alerts unavailable. Using in-app alerts.");
+      }
+      localStorage.setItem("reeldeal.alerts", box.value);
+    } catch { box.value = alertMode(); toast("Could not save alert preferences."); }
+    return;
+  }
+  if (!box.dataset.auto) return;
+  box.disabled = true;
+  try {
+    const key = box.dataset.auto;
+    await api("/api/automation", { method: "PUT", body: { [key]: box.checked } });
+    toast("Automation saved.");
+  } catch (err) { box.checked = !box.checked; toast(err.message); }
+  finally { box.disabled = false; }
+});
+
 let JOBS = { active: [], recent: [], running: 0, queued: 0 };
 const ACTION = {
   "free-fix": { label: "Apply free fix", verb: "Free fix", term: "free-fix" },
@@ -915,7 +1029,7 @@ const ENC_FALLBACK = {
   presets: [{ id: "archive", label: "Archive", target_vmaf: 97 }, { id: "excellent", label: "Excellent", target_vmaf: 95 },
     { id: "great", label: "Great", target_vmaf: 93 }, { id: "good", label: "Good", target_vmaf: 90 }, { id: "compact", label: "Compact", target_vmaf: 87 }],
   speeds: [{ id: "fast", label: "Fast" }, { id: "balanced", label: "Balanced" }, { id: "slow", label: "Slow" }],
-  defaults: { codec: "hevc", hardware: "gpu", preset: "excellent", speed: "balanced", cap_1080p: false, audio: "all", subs: "keep" },
+  defaults: { codec: "hevc", hardware: "cpu", preset: "excellent", speed: "balanced", cap_1080p: false, audio: "all", subs: "keep" },
   calibrated: false, fallback: true,
 };
 // Rough size factors for the stub only (relative to Excellent HEVC); the real numbers come from /api/estimate.
@@ -932,7 +1046,12 @@ function encOpts() {
   const def = (ENC || ENC_FALLBACK).defaults || ENC_FALLBACK.defaults;
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem("reeldeal.enc") || "{}"); } catch { saved = {}; }
-  return { ...ENC_FALLBACK.defaults, ...def, ...saved };
+  return supportedOptions({ ...ENC_FALLBACK.defaults, ...def, ...saved });
+}
+function supportedOptions(o) {
+  const a = ENC && ENC.available;
+  if (!a || !a[o.codec + "_nvenc"]) o.hardware = "cpu";
+  return o;
 }
 function saveEncOpts(o) { try { localStorage.setItem("reeldeal.enc", JSON.stringify(o)); } catch { /* private mode */ } }
 
@@ -1010,9 +1129,13 @@ function onEncChange(e) {
   if (!t.dataset || t.dataset.enc === undefined) return;
   const o = encOpts();
   o[t.dataset.enc] = t.type === "checkbox" ? t.checked : t.value;
+  supportedOptions(o);
   saveEncOpts(o);
   const panel = t.closest("[data-encfile]");
-  if (panel) scheduleEstimate(panel.dataset.encfile);
+  if (panel) {
+    panel.querySelector('[data-enc="hardware"]').value = o.hardware;
+    scheduleEstimate(panel.dataset.encfile);
+  }
 }
 document.addEventListener("change", onEncChange);
 
@@ -1107,13 +1230,52 @@ function barHtml(j) {
   const indet = ["verifying", "swapping"].includes(j.state) || (j.state === "running" && !pct && j.eta_sec == null);
   return `<div class="bar${indet ? " indet" : ""}${j.state === "queued" ? " waiting" : ""}"><span style="width:${j.state === "queued" ? 0 : indet ? 30 : Math.max(1, pct)}%"></span></div>`;
 }
+function controlButton(action, label, id = "") {
+  return `<button class="btn small" data-control="${action}" data-target="${id}">${label}</button>`;
+}
+
+function policyHtml() {
+  const p = JOBS.policy || {};
+  const hours = p.start ? `${p.start} to ${p.end} local time` : "Any time";
+  return `<div class="actions">
+    ${p.paused ? controlButton("resume", "Resume queue") : controlButton("pause", "Pause queue")}
+    ${controlButton("schedule", "Schedule & limits")}
+    ${p.closed ? controlButton("run-now", "Run outside hours") : p.override ? controlButton("use-schedule", "Return to schedule") : ""}
+    </div><p class="meta">${p.plex ? (p.plex === "playing" ? "Waiting for Plex playback to finish. " : p.plex === "checking" ? "Checking Plex. " : "Plex unavailable. Waiting to reconnect. ") : ""}${p.paused ? "Queue paused. " : ""}${p.closed ? "Outside scheduled hours. " : ""}
+    ${p.override ? "Hours overridden until the next opening. " : ""}${hours} · ${p.max_jobs ? "Up to " + p.max_jobs + " at once" : "Default lane limits"}</p>`;
+}
+
+async function changeQueue(button) {
+  const body = {action: button.dataset.control};
+  if (button.dataset.target) body.id = Number(button.dataset.target);
+  if (body.action === "schedule") {
+    const p = JOBS.policy || {};
+    if (!await ask(`<h2>Schedule & limits</h2>
+      <label><input id="hours" type="checkbox" ${p.start ? "checked" : ""}> Use daily hours on this PC</label>
+      <p><label>Start <input id="qstart" type="time" value="${p.start || "22:00"}"></label>
+      <label>End <input id="qend" type="time" value="${p.end || "06:00"}"></label></p>
+      <label>Maximum simultaneous jobs <input id="qmax" type="number" min="1" max="64" placeholder="Default" value="${p.max_jobs || ""}"></label>
+      <p class="muted">An earlier end time runs overnight. Leave the maximum blank for normal lane limits. Saving ends any hours override.</p>`, "Save")) return;
+    if ($("#hours").checked) Object.assign(body, {start: $("#qstart").value, end: $("#qend").value});
+    if ($("#qmax").value) body.max_jobs = Number($("#qmax").value);
+  }
+  try {
+    await api("/api/jobs/control", {method: "POST", body});
+    await refreshJobs();
+  } catch (err) { toast(err.message); }
+}
+
 function activeJobHtml(j) {
   const st = JOB_STATE[j.state] || { cls: "info", label: j.state };
   const canCancel = ["queued", "running", "verifying"].includes(j.state);
-  const label = j.state === "queued" && waitLeft(j) ? chip("warn", "Will retry") : chip(st.cls, esc(st.label));
+  const queued = j.state === "queued";
+  const controls = queued || (j.state === "running" && j.resume && (j.stage || "").startsWith("encoding"));
+  const label = j.paused && controls ? chip("warn", queued ? "Paused" : "Pausing") : j.state === "queued" && waitLeft(j) ? chip("warn", "Will retry") : chip(st.cls, esc(st.label));
   return `<div class="job" data-job-id="${j.id}"><div>${label} <b>${esc(ACTION[j.action]?.verb || j.action)}</b> ${jobTitle(j)}
       <div class="meta">${esc(jobMeta(j))}</div>${j.state === "queued" && j.error ? `<div class="dim small">${esc(j.error)}</div>` : ""}</div>
-    <div>${canCancel ? `<button class="btn small danger" data-cancel="${j.id}">Cancel</button>` : ""}</div>
+    <div class="actions">${controls ? controlButton(j.paused ? "resume" : "pause", j.paused ? "Resume" : "Pause", j.id) : ""}
+    ${queued ? controlButton("up", "Move up", j.id) + controlButton("down", "Move down", j.id) : ""}
+    ${canCancel ? `<button class="btn small danger" data-cancel="${j.id}">Cancel</button>` : ""}</div>
     ${barHtml(j)}</div>`;
 }
 function lanesHtml() {
@@ -1163,7 +1325,7 @@ function recentJobHtml(j) {
   const canUndo = j.state === "done" && j.undo && ["free-fix", "add-dd", "shrink"].includes(j.action);
   return `<div class="job"><div>${chip(st.cls, esc(st.label))} <b>${esc(ACTION[j.action]?.verb || j.action)}</b> ${jobTitle(j)}
       <div class="meta">${esc([ago(j.finished || j.created), took ? `took ${took}` : "", res].filter(Boolean).join(" \u00B7 "))}</div></div>
-    <div>${canUndo ? `<button class="btn small" data-undo="${j.id}">Undo</button>` : ""}${canRetry(j)
+    <div>${canUndo && j.action === "shrink" ? `<button class="btn small" data-compare="${j.id}">Compare frames</button>` : ""}${canUndo ? `<button class="btn small" data-undo="${j.id}">Undo</button>` : ""}${canRetry(j)
       ? `<button class="btn small${j.resume && j.resume.chunks_done ? " primary" : ""}" data-retry="${j.id}">${j.resume && j.resume.chunks_done
         ? `Resume from chunk ${j.resume.chunks_done + 1} of ${j.resume.chunks_total}` : "Retry"}</button>` : ""}</div>
     ${j.error ? `<div class="${quiet ? "dim small" : "err"}">${esc(j.error)}</div>` : ""}
@@ -1175,7 +1337,7 @@ function queueBodyHtml() {
   const failed = r.filter(canRetry).length, clearable = r.filter(canClear).length;
   const waiting = a.filter((j) => j.state === "queued").length;
   return `<div class="glass card"><div class="row"><h2 style="margin:0">Working now</h2><span class="spacer"></span>
-      ${waiting ? `<button class="btn small" data-clearqueue>Clear queue (${fmtNum(waiting)} waiting)</button>` : ""}</div><div id="lanes">${lanesHtml()}</div><div class="joblist">${a.length ? a.map(activeJobHtml).join("")
+      ${waiting ? `<button class="btn small" data-clearqueue>Clear queue (${fmtNum(waiting)} waiting)</button>` : ""}</div>${policyHtml()}<div id="lanes">${lanesHtml()}</div><div class="joblist">${a.length ? a.map(activeJobHtml).join("")
     : `<div class="muted">Nothing running. Start a fix from a video's details, or from the dashboard.</div>`}</div></div>
     <div class="glass card section"><div class="row"><h2 style="margin:0">History</h2><span class="spacer"></span>
       ${failed > 1 ? `<button class="btn small" data-retryall>Retry all ${failed}</button>` : ""}
@@ -1188,7 +1350,7 @@ function queueBodyHtml() {
 async function viewQueue() {
   try { JOBS = await api("/api/jobs"); } catch { /* keep what the live feed gave */ }
   if (!LIB) { try { await loadLibrary(); } catch { /* answers just won't show */ } }
-  return `<h1>Queue</h1><p class="sub">Fixes, samples and shrinks. One encode at a time, two quick fixes at a time.</p><div id="queuebody">${queueBodyHtml()}</div>`;
+  return `<h1>Queue</h1><p class="sub">Fixes, samples and shrinks. Pauses and closing hours stop new jobs. Chunked encodes pause at a chunk boundary. Other active work finishes safely.</p><div id="queuebody">${queueBodyHtml()}</div>`;
 }
 
 function updateJobPill() {
@@ -1214,14 +1376,13 @@ function onJobs(next) {
     if (!fin) continue;
     anyFinished = true;
     LIB = null; // a finished job changes that file's verdict
-    const name = ACTION[fin.action]?.verb || fin.action;
-    toast(`${name} ${fin.state === "done" ? "finished" : isRefused(fin) ? "skipped" : fin.state}: ${fin.title || ""}${fin.error ? ` - ${fin.error}` : ""}`, 7000);
+    if (fin.state === "cancelled") toast("Job cancelled.");
     if (drawerId && String(drawerId) === String(fin.file_id)) openFile(drawerId);
   }
   if (anyFinished) softRefresh();
   const qb = $("#queuebody");
   if (!qb) return;
-  const sig = JSON.stringify([(JOBS.active || []).map((j) => [j.id, j.state, j.attempts || 0, !!waitLeft(j)]),
+  const sig = JSON.stringify([JOBS.policy, (JOBS.active || []).map((j) => [j.id, j.state, j.paused, !!j.resume, (j.stage || "").startsWith("encoding"), j.attempts || 0, !!waitLeft(j)]),
     (JOBS.recent || []).map((j) => [j.id, j.state, ((j.result || {}).answers || []).length, (j.resume || {}).chunks_done || 0])]);
   if (sig !== queueSig) { queueSig = sig; qb.innerHTML = queueBodyHtml(); return; }
   for (const j of JOBS.active || []) { // same jobs, new numbers: patch in place so buttons don't jump under a finger
@@ -1289,6 +1450,8 @@ document.addEventListener("click", async (e) => {
   }
   const m = e.target.closest("[data-modal]");
   if (m) return closeModal(m.dataset.modal === "yes");
+  const control = e.target.closest("[data-control]");
+  if (control) return changeQueue(control);
   const jb = e.target.closest("[data-job],[data-bulk],[data-cancel],[data-undo],[data-answer],[data-retry],[data-retryall],[data-clearhist],[data-clearqueue]");
   if (jb) { e.preventDefault(); e.stopPropagation(); return jobClick(jb); }
   const el = e.target.closest("[data-action],[data-ignore],[data-open],[data-go],[data-show],[data-tag],[data-kind],[data-add],[data-remove],[data-tvdel]");
@@ -1419,8 +1582,8 @@ async function jobClick(el) {
   if (el.dataset.clearqueue !== undefined) {
     const n = (JOBS.active || []).filter((j) => j.state === "queued").length;
     if (!n) return;
-    if (!(await ask(`<h2>Clear the queue?</h2><p>Cancels ${esc(fmtNum(n))} job${n === 1 ? "" : "s"} that haven't started yet.
-      Nothing has been done to those videos. Jobs already running keep going; use their own Cancel button.</p>`, "Clear queue"))) return;
+    if (!(await ask(`<h2>Clear the queue?</h2><p>Cancels ${esc(fmtNum(n))} waiting job${n === 1 ? "" : "s"}, including paused work.
+      Running jobs keep going. Use their Cancel button to stop them.</p>`, "Clear queue"))) return;
     el.disabled = true;
     return once("clearqueue", async () => {
       try {
@@ -1575,6 +1738,8 @@ function connectEvents() {
     try { scanState = JSON.parse(e.data); } catch { return; }
     updatePill();
     if (scanState.jobs) onJobs(scanState.jobs);
+    jobAlerts(scanState.alerts || [], scanState.jobs?.recent || []);
+    if (prev && prev.revision !== scanState.revision) { LIB = null; softRefresh(); }
     const { path } = currentRoute();
     const name = ROUTES[path] ? path : "";
     if (name === "scan") {
@@ -1609,3 +1774,33 @@ function connectEvents() {
   connectEvents();
   route();
 })();
+
+document.addEventListener("click", e => {
+  const button = e.target.closest("[data-compare]");
+  if (!button) return;
+  const dialog = document.createElement("dialog");
+  dialog.className = "glass card";
+  dialog.style.cssText = "width:min(96vw,1500px);color:inherit;background:#101827";
+  dialog.innerHTML = `<form method="dialog"><button class="btn small" style="float:right">Close</button></form>
+    <h2>Compare frames</h2><label>Seconds from start <input type="number" required min="0" step="0.01" value="0"></label>
+    <button class="btn small" data-load>Show both</button><p role="status"></p><div class="row"></div>`;
+  document.body.append(dialog);
+  dialog.onclose = () => dialog.remove();
+  dialog.showModal();
+  const load = dialog.querySelector("[data-load]"), status = dialog.querySelector("p"), pair = dialog.querySelector(".row");
+  load.onclick = async () => {
+    const input = dialog.querySelector("input");
+    if (!input.reportValidity()) return;
+    load.disabled = input.disabled = true;
+    pair.replaceChildren();
+    status.textContent = "Checking both files and decoding frames. Large videos may take several minutes.";
+    try {
+      const frames = await api(`/api/jobs/${button.dataset.compare}/frames?seconds=${Number(input.value)}`, {timeout: 900000});
+      pair.innerHTML = ["Original", "Encoded"].map((label,i) =>
+        `<div style="flex:1;min-width:0">${label}<img alt="${label}" style="width:100%" src="data:image/png;base64,${frames[i]}"></div>`).join("");
+      status.textContent = `Both at ${Number(input.value)} s. Previews scaled to fit.`;
+    } catch (err) { status.textContent = err.message; }
+    finally { load.disabled = input.disabled = false; }
+  };
+  load.click();
+});

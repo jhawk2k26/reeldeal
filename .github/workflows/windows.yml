@@ -1,0 +1,22 @@
+name: Windows
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - run: .\tools\setup\setup-venv.ps1 -Dev
+      - run: .\.venv\Scripts\python.exe -m playwright install chromium
+      - run: .\.venv\Scripts\python.exe tools/setup/media.py
+      - run: |
+          $env:REELDEAL_DATA = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid())
+          $env:PATH = "$PWD\tools\ffmpeg\bin;$env:PATH"
+          .\.venv\Scripts\python.exe -m pytest -q
+      - run: .\.venv\Scripts\python.exe portable.py

@@ -1,26 +1,19 @@
-"""Deleting old movies, on purpose and only when asked (0.4).
-
-Two kinds of clean-up, both refusing anything that could be your last copy:
-
-  * the quarantine folders: originals that a swap put aside (<source>\\<quarantine_name>\\...). Deleting one
-    makes its job's Undo impossible, so it's only allowed while the new file is still in place.
-  * duplicate movies: two or more scanned files with the same title and year. One copy can be deleted while
-    another copy of that movie is still on disk.
-
-Every function raises jobs.JobError with a plain-English message and an HTTP status; the API passes it on.
-"""
+"""Review movie matches, hold exact duplicates and verify both files before purge."""
 
 from __future__ import annotations
 
 import json
+import re
+import uuid
+from pathlib import Path
 import os
 import time
 from collections import defaultdict
 
 from . import db, sources, tools
-from .jobs import JobError
+from .jobs import JobError, check_idle, media_operation
 from .safety import check_unchanged
-from .swap import PLEXIGNORE
+from .swap import PLEXIGNORE, check_snapshot, fingerprint, quarantine_root, sha256_file, snapshot
 
 CONFIRM = "DELETE"
 UNDONE_MARK = ".reeldeal-undone"
@@ -42,7 +35,7 @@ def quarantine_dirs(settings) -> list[tuple[dict, str]]:
 
 def _need_confirm(confirm) -> None:
     if confirm != CONFIRM:
-        raise JobError('Deleting can\'t be undone. Send confirm: "DELETE" to go ahead.', 400)
+        raise JobError('Send confirm: "DELETE" to go ahead.', 400)
 
 
 def _done_jobs_by_quarantine(c) -> dict[str, dict]:
@@ -52,7 +45,7 @@ def _done_jobs_by_quarantine(c) -> dict[str, dict]:
         j = db._job(r)
         q = (j.get("undo") or {}).get("quarantine")
         if q:
-            out[_norm(q)] = j
+            out[_norm(q)] = None if _norm(q) in out else j
     return out
 
 
@@ -67,6 +60,7 @@ def _display_name(c, job: dict) -> str | None:
 
 # ---------------------------------------------------------------- quarantine
 def list_quarantine(c, settings) -> dict:
+    holds = {_norm(r["path"]): r for r in c.execute("SELECT * FROM duplicate_holds")}
     linked = _done_jobs_by_quarantine(c)
     items = []
     for src, qdir in quarantine_dirs(settings):
@@ -83,7 +77,11 @@ def list_quarantine(c, settings) -> dict:
                     continue
                 job = linked.get(_norm(path))
                 replacement = (job.get("undo") or {}).get("original") if job else None
+                hold = holds.get(_norm(path))
+                expiry = _expiry(settings, hold) if hold else None
                 items.append({
+                    "duplicate": bool(hold), "retain_until": expiry,
+                    "restore_to": hold["original"] if hold else None,
                     "path": path, "display": sources.to_display(src, path), "size": st.st_size, "mtime": st.st_mtime,
                     "job_id": job["id"] if job else None, "action": job["action"] if job else None,
                     "title": (_display_name(c, job) if job else None), "replacement": replacement,
@@ -100,7 +98,9 @@ def _quarantine_for(path: str, settings) -> str | None:
     for _src, qdir in quarantine_dirs(settings):
         q = _norm(qdir)
         if n != q and n.startswith(q.rstrip(os.sep) + os.sep):
-            return qdir
+            base = Path(_src["path"]).resolve()
+            if Path(qdir).resolve() == base / Path(qdir).name and Path(path).resolve().is_relative_to(Path(qdir).resolve()):
+                return qdir
     return None
 
 
@@ -116,10 +116,75 @@ def _prune_empty(path: str, qdir: str) -> None:
         folder = os.path.dirname(folder)
 
 
-def delete_quarantined(c, settings, paths, confirm) -> dict:
+def _expiry(settings, hold):
+    days = (settings.data.get("jobs") or {}).get("duplicate_retention_days", 30)
+    if type(days) is not int or days < 0:
+        days = 30
+    return hold["created"] + days * 86400
+
+
+def _regular(path):
+    p = Path(path)
+    return p.is_file() and not p.is_symlink() and p.stat().st_size > 0
+
+
+def _verify_purge(c, settings, path, job, hold):
+    if bool(job) == bool(hold):
+        raise JobError("No unique record for this file. Review it manually.", 409)
+    if hold:
+        if time.time() < _expiry(settings, hold):
+            raise JobError("The retention period has not ended.", 409)
+        other, digest = hold["survivor"], hold["digest"]
+    else:
+        undo = job["undo"]
+        other, digest = undo.get("original"), undo.get("new_sha256")
+    if not other or _quarantine_for(other, settings) or not _regular(other) or os.path.samefile(path, other):
+        raise JobError("This may be your only copy. Check the replacement.", 409)
+    check_idle(c, path)
+    check_idle(c, other)
+    survivor_stamp, held_stamp = snapshot(other), snapshot(path)
+    if not _regular(path) or not digest or sha256_file(Path(other)) != digest:
+        raise JobError("Cannot verify the retained copy.", 409)
+    if hold:
+        valid = sha256_file(Path(path)) == digest
+    else:
+        valid = fingerprint(Path(path)) == undo.get("original_fingerprint")
+    if not valid:
+        raise JobError("Cannot verify the quarantined file.", 409)
+    check_snapshot(path, held_stamp)
+    check_snapshot(other, survivor_stamp)
+
+
+def restore_duplicate(c, settings, path):
+    with media_operation(c):
+        hold = c.execute("SELECT * FROM duplicate_holds WHERE path=?", (path,)).fetchone()
+        if not hold or not _quarantine_for(path, settings):
+            raise JobError("Unknown duplicate.", 404)
+        dest = hold["original"]
+        try:
+            held_stamp = snapshot(path)
+            if os.path.lexists(dest) or not _regular(path) or sha256_file(Path(path)) != hold["digest"]:
+                raise JobError("The destination is occupied or the held file changed.", 409)
+            check_idle(c, dest)
+            check_snapshot(path, held_stamp)
+            os.rename(path, dest)
+        except OSError as exc:
+            raise JobError("Could not restore. Check both folders.", 409) from exc
+        with c:
+            c.execute("DELETE FROM duplicate_holds WHERE path=?", (path,))
+        return {"restored": dest}
+
+
+def delete_quarantined(c, settings, paths, confirm):
+    with media_operation(c):
+        return _purge(c, settings, paths, confirm)
+
+
+def _purge(c, settings, paths, confirm):
     _need_confirm(confirm)
     if not isinstance(paths, list) or not paths or any(not isinstance(p, str) for p in paths):
         raise JobError("Send paths: a list of files from the quarantine folder.", 400)
+    holds = {_norm(r["path"]): r for r in c.execute("SELECT * FROM duplicate_holds")}
     linked = _done_jobs_by_quarantine(c)
     deleted, refused, freed, seen = [], [], 0, set()
     for raw in paths:
@@ -140,22 +205,29 @@ def delete_quarantined(c, settings, paths, confirm) -> dict:
             refused.append({"path": raw, "why": "That file isn't there any more (or isn't a regular file)."})
             continue
         job = linked.get(key)
-        replacement = (job.get("undo") or {}).get("original") if job else None
-        if job and not (replacement and os.path.exists(tools.long_path(replacement))):
-            refused.append({"path": raw, "why": "The new copy that replaced this original is missing, so this may be "
-                                                "your only copy. It wasn't deleted."})
-            continue
+        hold = holds.get(key)
         try:
+            _verify_purge(c, settings, path, job, hold)
             size = os.stat(lp).st_size
             os.remove(lp)
+        except JobError as exc:
+            refused.append({"path": raw, "why": str(exc)})
+            continue
         except OSError as e:
             refused.append({"path": raw, "why": f"Windows wouldn't delete it ({e.strerror or e})."})
             continue
+        if hold:
+            with c:
+                c.execute("DELETE FROM duplicate_holds WHERE path=?", (hold["path"],))
+                c.execute("INSERT INTO duplicate_purges(bytes) VALUES (?)", (size,))
         deleted.append(raw)
         freed += size
         if job:
             cur = db.job_get(c, job["id"]) or job
-            db.job_update(c, job["id"], undo=None, result={**(cur.get("result") or {}), "original_deleted": time.time()})
+            # Crash recovery can leave the sizes only in the undo record.
+            result = {"size_before": size, "size_after": job["undo"].get("new_size"),
+                      **(cur.get("result") or {}), "original_deleted": time.time()}
+            db.job_update(c, job["id"], undo=None, result=result)
         _prune_empty(path, qdir)
     return {"deleted": deleted, "freed": freed, "refused": refused}
 
@@ -166,16 +238,52 @@ def _active_file_ids(c) -> set[int]:
     return {r[0] for r in c.execute(q, db.ACTIVE_JOB_STATES)}
 
 
-def _groups(c) -> list[list[dict]]:
-    """Same rule as the dashboard: scanned OK, a movie, same (title, year); only groups of 2+, biggest file first."""
-    acc: dict = defaultdict(list)
+_EDITION = re.compile(r"director'?s[ ._-]?cut|extended|unrated|uncut|theatrical|remaster(?:ed)?|imax|criterion|special[ ._-]?edition|ultimate|final[ ._-]?cut|\b3d\b", re.I)
+
+
+def _edition(path: str) -> str:
+    return "|".join(sorted({m.lower().replace(" ", "").replace(".", "").replace("_", "").replace("-", "").replace("'", "")
+                            for m in _EDITION.findall(os.path.basename(path or ""))}))
+
+
+def match_key(row):
+    """Shared by the dashboard and cleanup. Missing evidence never authorizes a move."""
+    title = (row.get("title") or "").strip().casefold()
+    if row.get("status") == "ok" and row.get("kind") == "movie" and title and row.get("year"):
+        return title, str(row["year"]), _edition(row.get("path", "")), row.get("edition")
+
+
+def compatible(a, b):
+    def ids(row, provider):
+        values = re.findall(rf"\b{provider}[- :]+(tt\d+|\d+)\b", row.get("path", ""), re.I)
+        value = row.get(provider + "_id")
+        return {str(x).lower() for x in values + ([value] if value else [])}
+
+    for provider in ("imdb", "tmdb", "tvdb"):
+        if len(ids(a, provider) | ids(b, provider)) > 1:
+            return False
+    if a.get("duration") and b.get("duration") and abs(a["duration"] - b["duration"]) > 2:
+        return False
+    return all(not a.get(k) or not b.get(k) or a[k] == b[k] for k in ("fingerprint", "sha256"))
+
+
+def candidates(rows):
+    acc = defaultdict(list)
+    for row in rows:
+        key = match_key(row)
+        if key:
+            acc[key].append(row)
+    for group in acc.values():
+        if len(group) > 1:
+            yield sorted(group, key=lambda x: -(x.get("size") or 0))
+
+
+def _groups(c):
+    records = {}
     for r in c.execute("SELECT id, path, display_path, size, mtime, row FROM files WHERE row IS NOT NULL ORDER BY display_path"):
-        row = json.loads(r["row"])
-        if row.get("status") != "ok" or row.get("kind") != "movie" or not row.get("title"):
-            continue
-        acc[(row["title"].lower().strip(), row.get("year"))].append({**dict(r), "row": row})
-    groups = [sorted(g, key=lambda f: -(f["size"] or 0)) for g in acc.values() if len(g) > 1]
-    return sorted(groups, key=lambda g: -sum(f["size"] or 0 for f in g))
+        records[r["id"]] = {**dict(r), "row": {**json.loads(r["row"]), "id": r["id"]}}
+    for group in candidates(f["row"] for f in records.values()):
+        yield [records[row["id"]] for row in group]
 
 
 def list_duplicates(c) -> dict:
@@ -185,14 +293,25 @@ def list_duplicates(c) -> dict:
         files = [{"id": f["id"], "path": f["display_path"], "size": f["size"], "res": f["row"].get("res"),
                   "hdr": f["row"].get("hdr"), "codec_name": f["row"].get("codec_name"), "audio": f["row"].get("audio"),
                   "exists": os.path.exists(tools.long_path(f["path"])), "busy": f["id"] in busy} for f in g]
-        out.append({"title": g[0]["row"]["title"], "year": g[0]["row"].get("year"),
+        for item, src in zip(files, g):
+            item["matches"] = [x["id"] for x in g if x != src and x["size"] == src["size"]
+                               and compatible(src["row"], x["row"])]
+        out.append({"review": True, "title": g[0]["row"]["title"], "year": g[0]["row"].get("year"),
                     "size": sum(f["size"] or 0 for f in g), "files": files})
-    return {"groups": out}
+    return {"groups": sorted(out, key=lambda x: -(x.get("size") or 0))}
 
 
-def delete_duplicate(c, file_id, confirm) -> tuple[dict, dict]:
-    """Delete one copy of a duplicated movie. Returns (API result, the deleted file's row)."""
+def delete_duplicate(c, file_id, confirm, settings):
+    """Quarantine only byte-identical copies. Persist restore information before the rename."""
     _need_confirm(confirm)
+    with media_operation(c):
+        try:
+            return _delete_duplicate(c, file_id, settings)
+        except OSError as exc:
+            raise JobError("Check the files and drive, then rescan before trying again.", 409) from exc
+
+
+def _delete_duplicate(c, file_id, settings):
     try:
         file_id = int(file_id)
     except (TypeError, ValueError):
@@ -202,17 +321,49 @@ def delete_duplicate(c, file_id, confirm) -> tuple[dict, dict]:
         raise JobError("ReelDeal doesn't know that video (it may have been removed already). Rescan and try again.", 404)
     if db.job_active_for_file(c, file_id):
         raise JobError("A job is working on that video right now. Cancel it (or let it finish) first.", 409)
-    group = next((g for g in _groups(c) if any(x["id"] == file_id for x in g)), None)
-    if not group:
-        raise JobError("That video isn't one of several copies any more, so ReelDeal won't delete it here.", 409)
-    others = [x for x in group if x["id"] != file_id and os.path.exists(tools.long_path(x["path"]))]
-    if not others:
-        raise JobError("The other copies of this movie aren't on disk any more: that's the only copy left. "
-                       "Nothing was deleted.", 409)
-    check_unchanged(f)  # 409 if it moved or changed since the scan
+    check_unchanged(f)
+    check_idle(c, f["path"])
+    src = Path(f["path"])
+    if _quarantine_for(src, settings) or not _regular(src) or not any(_norm(s["path"]) == _norm(f["root"]) for s, _ in quarantine_dirs(settings)):
+        raise JobError("Check this source and rescan first.", 409)
+    group = next((g for g in _groups(c) if any(x["id"] == file_id for x in g)), [])
+    src_stamp = snapshot(src)
+    digest = None
+    for x in group:
+        other = Path(x["path"])
+        if (x["id"] == file_id or x["size"] != f["size"] or not compatible(f["row"], x["row"])
+                or _quarantine_for(other, settings) or not _regular(other) or src.samefile(other)):
+            continue
+        check_unchanged(x)
+        check_idle(c, other)
+        digest = digest or sha256_file(src)
+        other_stamp = snapshot(other)
+        if sha256_file(other) == digest:
+            break
+    else:
+        raise JobError("This may be the only copy. No identical, verified match was found.", 409)
+    q = quarantine_root(f["root"], quarantine_name(settings)) / ("dup-" + uuid.uuid4().hex + src.suffix)
+    with c:
+        c.execute("INSERT INTO duplicate_holds VALUES (?,?,?,?,?)",
+                  (str(q), str(src), str(other), digest, time.time()))
     try:
-        os.remove(tools.long_path(f["path"]))
-    except OSError as e:
-        raise JobError(f"Windows wouldn't delete it ({e.strerror or e}). Nothing was changed.", 409) from None
-    db.delete_file(c, file_id)
-    return {"deleted": f["display_path"], "freed": f["size"], "kept": [x["display_path"] for x in others]}, f
+        check_unchanged(x)
+        check_unchanged(f)
+        check_snapshot(other, other_stamp)
+        check_snapshot(src, src_stamp)
+        os.rename(src, q)
+    except (OSError, JobError):
+        # A dropped share can report failure after moving the file. Keep the
+        # recovery record unless we can establish that nothing moved.
+        try:
+            q.lstat()
+        except FileNotFoundError:
+            check_snapshot(src, src_stamp)
+            with c:
+                c.execute("DELETE FROM duplicate_holds WHERE path=?", (str(q),))
+        except OSError:
+            pass
+        raise
+    with c:
+        c.execute("DELETE FROM files WHERE id=? AND path=?", (file_id, str(src)))
+    return {"quarantined": str(q), "freed": 0, "kept": [x["display_path"]]}, f

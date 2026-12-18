@@ -8,10 +8,11 @@ POST /api/estimate  {file_ids:[...]} or {tag:"shrinkable"}, plus codec/hardware/
 from __future__ import annotations
 
 import json
+from functools import lru_cache
 
 from fastapi import HTTPException
 
-from .. import encoders
+from .. import encoders, tools
 from ..analysis.estimate import estimate_for, schedule
 from ..jobs import JobError
 
@@ -97,13 +98,37 @@ def estimate_batch(c, settings, data_dir, body: dict) -> dict:
     }
 
 
+@lru_cache(maxsize=1)
+def capabilities():
+    """Probe real one-frame encodes. A compiled NVENC encoder alone proves nothing."""
+    exe = tools.find_tool("ffmpeg")
+    result = {}
+    for name in encoders.ENCODERS:
+        result[name] = bool(exe and tools._run(
+            [exe, "-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=size=320x240",
+             "-frames:v", "1", "-c:v", name, "-f", "null", "-"], 10)[0] == 0)
+    return result
+
+
+def hardware_default(action, params):
+    if action in ("shrink", "sample") and (params is None or isinstance(params, dict)):
+        opts = params or {}
+        if "hardware" not in opts and not capabilities().get(f"{opts.get('codec', 'hevc')}_nvenc"):
+            return {**opts, "hardware": "cpu"}
+    return params
+
+
 def register(app, settings, conn, data_dir) -> None:
     """server.create_app calls this once (conn = its per-request DB context manager)."""
 
     @app.get("/api/encoders")
     def get_encoders():
         f = encoders.Factors.load(data_dir)
-        return {**encoders.describe(), "calibrated": f.calibrated(),
+        options = encoders.describe()
+        available = capabilities()
+        if not available["hevc_nvenc"]:
+            options["defaults"]["hardware"] = "cpu"
+        return {**options, "available": available, "calibrated": f.calibrated(),
                 "calibrated_encoders": [e for e in encoders.ENCODERS if f.calibrated(e)],
                 "calibration_created": f.data.get("created")}
 
@@ -111,6 +136,6 @@ def register(app, settings, conn, data_dir) -> None:
     def post_estimate(body: dict):
         try:
             with conn() as c:
-                return estimate_batch(c, settings, data_dir, body or {})
+                return estimate_batch(c, settings, data_dir, hardware_default("shrink", body))
         except JobError as e:
             raise HTTPException(e.status, str(e)) from None

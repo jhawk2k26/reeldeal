@@ -159,7 +159,14 @@ def encode_cmd(ffmpeg: str, spec: Chunked, work: Path, first: int) -> list[str]:
 def join_cmd(ffmpeg: str, spec: Chunked, work: Path) -> list[str]:
     d = chunk_dir(work)
     lst = d / "list.txt"
-    lst.write_text("".join(f"file '{p.name}'\n" for p in chunk_files(d)), encoding="utf-8")
+    # FFmpeg treats '#' in the playlist directory as a URL fragment for relative entries.
+    entries = []
+    for path in chunk_files(d):
+        name = path.name
+        if "#" in str(d.absolute()):
+            name = "file:" + path.absolute().as_posix().replace("'", r"'\''")
+        entries.append(f"file '{name}'\n")
+    lst.write_text("".join(entries), encoding="utf-8")
     cmd = [ffmpeg, "-hide_banner", "-nostdin", "-y", "-f", "concat", "-safe", "0"]
     if abs(spec.video_offset) > 0.001:
         cmd += ["-itsoffset", f"{spec.video_offset:.3f}"]
@@ -193,6 +200,21 @@ def run(ctx, spec: Chunked, tail: deque) -> int:
                     if run_ is not None and run_.proc is not None:
                         kill_tree(run_.proc)
 
+    stopping = False
+
+    def progress(t):
+        nonlocal stopping
+        done = min(total, int((start + t) // spec.chunk_sec)) if total else first
+        if done <= last[0] or stopping:
+            return
+        note(done)
+        if not grew and runner.should_pause(jid):
+            from .jobs import kill_tree
+            proc = runner._running[jid].proc
+            if proc is not None and proc.poll() is None:
+                stopping = True
+                kill_tree(proc)
+
     def check_grew() -> None:
         if grew:
             from .analysis.summary import gb
@@ -208,7 +230,10 @@ def run(ctx, spec: Chunked, tail: deque) -> int:
         start = first * spec.chunk_sec
         rc = runner._run_ffmpeg(ctx, encode_cmd(ffmpeg, spec, ctx.work, first), tail, duration=spec.duration,
                                 t_offset=start, span=ENCODE_SPAN,
-                                on_progress=lambda t: note(min(total or 0, int((start + t) // spec.chunk_sec))) if total else None)
+                                on_progress=progress)
+        if stopping and rc != 0:
+            from .jobs import Paused
+            raise Paused
         check_grew()
         if rc != 0:
             return rc
@@ -218,6 +243,10 @@ def run(ctx, spec: Chunked, tail: deque) -> int:
         check_grew()  # a fast encode can finish between progress updates
     if ctx.cancelled.is_set():
         return -1
-    ctx.set_stage("joining chunks")
+    with runner._cond:
+        if runner.should_pause(jid):
+            from .jobs import Paused
+            raise Paused
+        ctx.set_stage("joining chunks")
     return runner._run_ffmpeg(ctx, join_cmd(ffmpeg, spec, ctx.work), tail, duration=spec.duration,
                               base=ENCODE_SPAN, span=1 - ENCODE_SPAN)
